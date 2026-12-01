@@ -3,6 +3,7 @@ import { ArrowsClockwiseIcon, PauseIcon } from '@phosphor-icons/react'
 import { describeError } from '@shared/messages'
 import type { JobSummaryDto } from '@shared/types'
 import { call } from './api'
+import { SettingsCard, SettingsGroup } from './SettingsUI'
 
 /**
  * 任务条。
@@ -74,47 +75,50 @@ export function JobCenter({ onFinished }: { onFinished?: () => void }) {
   }
 
   return (
-    <section className="job-center" aria-label="任务">
-      {visible.some((job) => job.running) && (
-        <div className="job-stopall">
-          <span className="muted small">任务卡住时可以一次停掉重来</span>
-          <button type="button" disabled={busy} onClick={() => void stopAll()}>全部停止</button>
-        </div>
-      )}
+    <SettingsGroup
+      title="进行中的任务"
+      aria-label="任务"
+      actions={
+        visible.some((job) => job.running) ? (
+          <button type="button" disabled={busy} onClick={() => void stopAll()} title="任务卡住时可以一次停掉重来">
+            全部停止
+          </button>
+        ) : undefined
+      }
+    >
       {visible.map((job) => {
         const percent =
           job.total && job.total > 0 ? Math.min(100, Math.round((job.processed / job.total) * 100)) : null
         return (
-          <div className={job.running ? 'job-row running' : 'job-row failed'} key={job.id}>
-            <span className="job-icon">
-              <ArrowsClockwiseIcon size={18} />
-            </span>
-            <div className="job-main">
-              <strong>{job.title}</strong>
-              {job.running ? (
+          <SettingsCard
+            key={job.id}
+            className={job.running ? 'job-row running' : 'job-row failed'}
+            icon={<ArrowsClockwiseIcon size={20} />}
+            title={job.title}
+            description={
+              job.running ? (
                 <>
-                  <p className="muted">
-                    {percent === null ? '正在准备…' : `${percent}% · ${job.processed}/${job.total}`}
-                    {job.currentFile ? ` · ${job.currentFile}` : ''}
-                  </p>
+                  {percent === null ? '正在准备…' : `${percent}% · ${job.processed}/${job.total}`}
+                  {job.currentFile ? ` · ${job.currentFile}` : ''}
                   {percent !== null && (
-                    <div className="job-bar">
+                    <span className="job-bar">
                       <span style={{ width: `${percent}%` }} />
-                    </div>
+                    </span>
                   )}
                 </>
               ) : (
-                <p className="muted">{describeError(`${job.errorCode ?? ''}：${job.errorMessage ?? ''}`)}</p>
-              )}
-            </div>
+                describeError(`${job.errorCode ?? ''}：${job.errorMessage ?? ''}`)
+              )
+            }
+          >
             {job.running && (
               <button type="button" disabled={busy} onClick={() => void stop(job.id)}>
                 <PauseIcon size={15} /> 停止
               </button>
             )}
-          </div>
+          </SettingsCard>
         )
       })}
-    </section>
+    </SettingsGroup>
   )
 }

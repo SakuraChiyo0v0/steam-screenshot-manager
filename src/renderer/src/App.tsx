@@ -21,7 +21,16 @@ import {
   WarningCircleIcon,
   ArrowsClockwiseIcon,
   TrashIcon,
-  ArrowClockwiseIcon
+  ArrowClockwiseIcon,
+  PaletteIcon,
+  KeyIcon,
+  CloudIcon,
+  ImageSquareIcon,
+  TimerIcon,
+  TrayIcon,
+  PowerIcon,
+  InfoIcon,
+  WrenchIcon
 } from '@phosphor-icons/react'
 import { parseInlineMarkdown, parseReleaseNotes, type InlineToken } from '@shared/changelog'
 import type {
@@ -66,6 +75,7 @@ import { SetupChecklist, type SetupStep } from './SetupChecklist'
 import { describeError } from '@shared/messages'
 import { Diagnostics } from './Diagnostics'
 import { SyncCenter } from './SyncCenter'
+import { SettingsCard, SettingsExpander, SettingsFooter, SettingsGroup, SettingsRow, Switch } from './SettingsUI'
 import { SteamClips } from './SteamClips'
 
 type Page = 'library' | 'all' | 'clips' | 'sync' | 'settings'
@@ -417,11 +427,12 @@ export function App() {
   }, [refreshSteamKey])
 
   /** 保存或清除密钥后刷新状态。 */
-  const saveSteamKey = async () => {
+  /** value 不传时保存输入框里的值；传空串表示清除已保存的密钥 */
+  const saveSteamKey = async (value: string = steamKeyInput.trim()) => {
     setSteamBusy(true)
     setSteamNote(null)
     try {
-      const next = await call((api) => api.saveSteamApiKey(steamKeyInput.trim()))
+      const next = await call((api) => api.saveSteamApiKey(value))
       setSteamKey(next)
       setSteamKeyInput('')
       setSteamNote(next?.configured ? '已保存到本机加密存储' : '已清除密钥')
@@ -1355,321 +1366,243 @@ export function App() {
         {page === 'clips' && <SteamClips />}
         {page === 'sync' && <SyncCenter />}
         {page === 'settings' && (
-          <div className="settings-stack">
-            <section className="settings-card">
-              <div className="section-heading">
-                <div>
-                  <h2>外观</h2>
-                  <p>为每一种光线，找到舒适的观看方式。</p>
+          <div className="settings-page settings-stack">
+            <SettingsGroup title="外观">
+              <SettingsCard icon={<PaletteIcon />} title="主题" description="跟随系统时按 Windows 的亮暗偏好自动切换">
+                <div className="set-segmented theme-options" role="group" aria-label="主题">
+                  {(
+                    [
+                      { value: 'light', title: '日间', icon: SunIcon },
+                      { value: 'dark', title: '夜间', icon: MoonIcon },
+                      { value: 'system', title: '跟随系统', icon: DesktopIcon }
+                    ] as const
+                  ).map((item) => (
+                    <button
+                      className={theme === item.value ? 'active' : ''}
+                      key={item.value}
+                      onClick={() => setTheme(item.value)}
+                      aria-pressed={theme === item.value}
+                    >
+                      <item.icon size={16} />
+                      <span>{item.title}</span>
+                    </button>
+                  ))}
                 </div>
-              </div>
-              <div className="theme-options">
-                {(
-                  [
-                    { value: 'light', title: '日间', icon: SunIcon },
-                    { value: 'dark', title: '夜间', icon: MoonIcon },
-                    { value: 'system', title: '跟随系统', icon: DesktopIcon }
-                  ] as const
-                ).map((item) => (
-                  <button
-                    className={theme === item.value ? 'active' : ''}
-                    key={item.value}
-                    onClick={() => setTheme(item.value)}
-                    aria-pressed={theme === item.value}
-                  >
-                    <item.icon size={25} />
-                    <span>{item.title}</span>
-                    {theme === item.value && <CheckIcon size={16} />}
-                  </button>
-                ))}
-              </div>
-            </section>
+              </SettingsCard>
+            </SettingsGroup>
 
-            <section className="settings-card">
-              <div className="section-heading">
-                <div>
-                  <h2>数据来源</h2>
-                  <p>Steam 安装目录与账号。扫描只读取来源，不复制、不修改任何文件。</p>
-                </div>
+            <SettingsGroup title="截图来源">
+              <SettingsCard
+                icon={<HardDrivesIcon />}
+                title="数据来源"
+                description={
+                  sources.length > 0
+                    ? `已登记 ${sources.length} 个 Steam 目录 · 索引 ${stats?.assets ?? 0} 张截图${stats && stats.missingFiles > 0 ? ` · ${stats.missingFiles} 个来源文件当前缺失` : ''}`
+                    : '还没有登记 Steam 目录。扫描只读取来源，不复制、不修改任何文件'
+                }
+              >
                 <button onClick={() => void openSources()}>管理来源</button>
-              </div>
-              <div className="directory-field">
-                <HardDrivesIcon size={20} />
-                <span>
-                  {sources.length > 0
-                    ? `已登记 ${sources.length} 个来源 · 索引 ${stats?.assets ?? 0} 张截图`
-                    : '尚未登记来源'}
-                </span>
-                <button onClick={() => void openSources()}>打开</button>
-              </div>
-              {stats ? (
-                <p className="panel-note">
-                  {stats.games} 款游戏 · {stats.assets} 张索引资产 · {formatBytes(stats.bytes)}
-                  {stats.missingFiles > 0 ? ` · ${stats.missingFiles} 个来源文件当前缺失` : ''}
-                </p>
-              ) : null}
-            </section>
-
-            <section className="settings-card">
-              <div className="section-heading">
-                <div>
-                  <h2>游戏信息补全</h2>
-                  <p>
-                    Steam 截图目录只有 AppID，未安装的游戏本地往往查不到名字。填一个可选的
-                    Steam Web API Key，就能从商店应用目录把名字补全；名称会存在本机，断网也能显示。
-                  </p>
-                </div>
-                <span className="demo-pill">{steamKey?.configured ? '已配置' : '未配置'}</span>
-              </div>
-              {steamKey && !steamKey.storageAvailable ? (
-                <p className="panel-note">当前系统无法安全加密保存密钥，因此不提供配置；不会以明文保存。</p>
-              ) : (
-                <div className="directory-field">
-                  <input
-                    type="password"
-                    placeholder={steamKey?.configured ? '已保存，填入新值可替换' : 'Steam Web API Key（可留空跳过）'}
-                    value={steamKeyInput}
-                    onChange={(event) => setSteamKeyInput(event.target.value)}
-                    aria-label="Steam Web API Key"
-                  />
-                  <button disabled={steamBusy || steamKeyInput.trim().length === 0} onClick={() => void saveSteamKey()}>
-                    保存密钥
-                  </button>
-                  <button disabled={steamBusy} onClick={() => void saveSteamKey()}>
-                    清除
-                  </button>
-                </div>
-              )}
-              <div className="section-heading">
-                <div>
-                  <p className="panel-note">
-                    本地已缓存 {steamKey?.cachedNames ?? 0} 条名称。
-                    {steamKey?.configured
-                      ? '补全后重新扫描、重启或同步到另一台电脑都不会把名字弄丢。'
-                      : '未配置密钥时，未安装游戏的名称会显示为「未知游戏（AppID）」。'}
-                  </p>
-                </div>
-                <button disabled={steamBusy || !steamKey?.configured} onClick={() => void runCompleteNames()}>
-                  <ArrowsClockwiseIcon size={16} />
-                  {steamBusy ? '补全中…' : '补全游戏信息'}
-                </button>
-              </div>
-              {steamNote ? <p className="panel-note">{steamNote}</p> : null}
-            </section>
-
-            <section className="settings-card">
-              <div className="section-heading">
-                <div>
-                  <h2>备份地址</h2>
-                  <p>可以配多个：本机盘、NAS 共享、WebDAV 都行，备份会一次写到全部地址。</p>
-                </div>
-                <span className="demo-pill">{targets.length > 0 ? `${targets.length} 个` : '未配置'}</span>
-              </div>
-              {targets.length > 0 && (
-                <div className="target-list">
-                  {targets.map((target) => (
-                    <div className="target-row" key={target.remoteId}>
-                      <span className="target-kind">
-                        {target.kind === 'folder' ? '文件夹' : 'WebDAV'}
-                      </span>
-                      <span className="target-url" title={target.baseUrl}>
-                        {target.baseUrl}
-                      </span>
-                      <span className="muted small">
-                        已备份 {target.verified}
-                        {target.pending > 0 ? ` · 待 ${target.pending}` : ''}
-                        {target.failed > 0 ? ` · 失败 ${target.failed}` : ''}
-                      </span>
-                      <button
-                        type="button"
-                        className="icon-button"
-                        aria-label="移除这个备份地址"
-                        onClick={() => void removeTarget(target.remoteId)}
-                      >
-                        <XIcon size={16} />
+              </SettingsCard>
+              <SettingsExpander
+                icon={<KeyIcon />}
+                title="游戏名称补全"
+                description="未安装的游戏只有 AppID。填一个 Steam Web API Key，就能从商店把名字补全并存在本机"
+                control={<span className="set-pill" data-tone={steamKey?.configured ? 'ok' : undefined}>{steamKey?.configured ? '已配置' : '未配置'}</span>}
+              >
+                {steamKey && !steamKey.storageAvailable ? (
+                  <SettingsRow>
+                    <p className="set-note">当前系统无法安全加密保存密钥，因此不提供配置；不会以明文保存。</p>
+                  </SettingsRow>
+                ) : (
+                  <SettingsRow title="Steam Web API Key" description={steamKey?.configured ? '已保存；填入新值可替换' : '可留空跳过'}>
+                    <input
+                      className="set-input-grow"
+                      type="password"
+                      placeholder={steamKey?.configured ? '已保存，填入新值可替换' : '粘贴密钥'}
+                      value={steamKeyInput}
+                      onChange={(event) => setSteamKeyInput(event.target.value)}
+                      aria-label="Steam Web API Key"
+                    />
+                    <button disabled={steamBusy || steamKeyInput.trim().length === 0} onClick={() => void saveSteamKey()}>
+                      保存
+                    </button>
+                    {steamKey?.configured ? (
+                      <button disabled={steamBusy} onClick={() => void saveSteamKey('')}>
+                        清除
                       </button>
-                    </div>
-                  ))}
-                </div>
-              )}
-              <div className="tabs">
-                <button
-                  type="button"
-                  className={connectForm.kind === 'webdav' ? 'active' : ''}
-                  onClick={() => setConnectForm({ ...connectForm, kind: 'webdav' })}
+                    ) : null}
+                  </SettingsRow>
+                )}
+                <SettingsRow
+                  title="补全游戏信息"
+                  description={`本地已缓存 ${steamKey?.cachedNames ?? 0} 条名称。${steamKey?.configured ? '补全后重新扫描或换电脑也不会丢' : '未配置密钥时，未安装游戏显示为「未知游戏（AppID）」'}`}
                 >
-                  WebDAV 服务
-                </button>
-                <button
-                  type="button"
-                  className={connectForm.kind === 'folder' ? 'active' : ''}
-                  onClick={() => setConnectForm({ ...connectForm, kind: 'folder' })}
+                  <button disabled={steamBusy || !steamKey?.configured} onClick={() => void runCompleteNames()}>
+                    <ArrowsClockwiseIcon size={16} />
+                    {steamBusy ? '补全中…' : '立即补全'}
+                  </button>
+                </SettingsRow>
+                {steamNote ? (
+                  <SettingsRow>
+                    <p className="set-note">{steamNote}</p>
+                  </SettingsRow>
+                ) : null}
+              </SettingsExpander>
+            </SettingsGroup>
+
+            <SettingsGroup
+              title="备份地址"
+              actions={<span className="set-pill" data-tone={targets.length > 0 ? 'ok' : undefined}>{targets.length > 0 ? `${targets.length} 个` : '未配置'}</span>}
+            >
+              {targets.map((target) => (
+                <SettingsCard
+                  key={target.remoteId}
+                  icon={target.kind === 'folder' ? <FolderOpenIcon /> : <CloudIcon />}
+                  title={<code title={target.baseUrl}>{target.baseUrl}</code>}
+                  description={`${target.kind === 'folder' ? '文件夹' : 'WebDAV'} · 已备份 ${target.verified}${target.pending > 0 ? ` · 待 ${target.pending}` : ''}${target.failed > 0 ? ` · 失败 ${target.failed}` : ''}`}
                 >
-                  本机 / NAS 文件夹
-                </button>
-              </div>
-              {connectForm.kind === 'webdav' && !remoteState?.credentialStorageAvailable ? (
-                <p className="panel-note">
-                  当前系统无法安全加密保存密码，因此不提供 WebDAV 连接；不会以明文保存凭据。
-                  文件夹远端不需要密码，可以直接用。
-                </p>
-              ) : (
-                <form
-                  onSubmit={(event) => {
-                    event.preventDefault()
-                    void connectRemoteAction()
-                  }}
-                >
-                  {connectForm.kind === 'folder' ? (
-                    <div className="directory-field">
-                      <FolderOpenIcon size={20} />
-                      <span>{connectForm.folderPath || '尚未选择远端目录'}</span>
-                      <button type="button" onClick={() => void pickRemoteFolder()}>
-                        选择目录
-                      </button>
-                    </div>
-                  ) : (
-                  <div className="form-grid">
-                    <label className="full-width">
-                      WebDAV 地址
-                      <div className="input-with-action">
-                        <input
-                          type="url"
-                          placeholder="https://dav.example.com/screenshots/"
-                          required
-                          autoComplete="off"
-                          value={connectForm.baseUrl}
-                          onChange={(event) =>
-                            setConnectForm({ ...connectForm, baseUrl: event.target.value })
-                          }
-                        />
-                        <button
-                          type="button"
-                          disabled={connectForm.baseUrl.trim().length === 0}
-                          onClick={() => setBrowserOpen(true)}
-                        >
-                          浏览…
+                  <button aria-label="移除这个备份地址" onClick={() => void removeTarget(target.remoteId)}>
+                    <XIcon size={16} />
+                    移除
+                  </button>
+                </SettingsCard>
+              ))}
+              <SettingsExpander
+                icon={<PlusIcon />}
+                title="添加备份地址"
+                description="可以配多个：本机盘、NAS 共享、WebDAV 都行，备份会一次写到全部地址"
+                defaultOpen={targets.length === 0}
+              >
+                <SettingsRow title="类型">
+                  <div className="set-segmented" role="group" aria-label="备份地址类型">
+                    <button
+                      type="button"
+                      aria-pressed={connectForm.kind === 'webdav'}
+                      onClick={() => setConnectForm({ ...connectForm, kind: 'webdav' })}
+                    >
+                      WebDAV 服务
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={connectForm.kind === 'folder'}
+                      onClick={() => setConnectForm({ ...connectForm, kind: 'folder' })}
+                    >
+                      本机 / NAS 文件夹
+                    </button>
+                  </div>
+                </SettingsRow>
+                {connectForm.kind === 'webdav' && !remoteState?.credentialStorageAvailable ? (
+                  <SettingsRow>
+                    <p className="set-note">当前系统无法安全加密保存密码，因此不提供 WebDAV 连接；不会以明文保存凭据。文件夹远端不需要密码，可以直接用。</p>
+                  </SettingsRow>
+                ) : (
+                  <form
+                    onSubmit={(event) => {
+                      event.preventDefault()
+                      void connectRemoteAction()
+                    }}
+                  >
+                    {connectForm.kind === 'folder' ? (
+                      <SettingsRow title="目录" description={connectForm.folderPath || '尚未选择远端目录'}>
+                        <button type="button" onClick={() => void pickRemoteFolder()}>
+                          选择目录
                         </button>
-                      </div>
-                    </label>
-                    <label>
-                      用户名
-                      <input
-                        autoComplete="off"
-                        value={connectForm.username}
-                        onChange={(event) =>
-                          setConnectForm({ ...connectForm, username: event.target.value })
-                        }
-                      />
-                    </label>
-                    <label>
-                      密码 / 应用专用密码
-                      <input
-                        type="password"
-                        autoComplete="new-password"
-                        value={connectForm.password}
-                        onChange={(event) =>
-                          setConnectForm({ ...connectForm, password: event.target.value })
-                        }
-                      />
-                    </label>
-                  </div>
-                  )}
-                  <div className="form-footer">
-                    <span>
-                      {connectForm.kind === 'folder'
-                        ? '备份直接写进这个目录，不经过网络协议；NAS 共享或已映射的网络盘都行。'
-                        : '密码只保存在本机系统加密存储，不写入数据库，也不进日志。'}
-                    </span>
-                    <button type="submit" disabled={connecting}>
-                      {connecting ? '连接中…' : '测试并连接'}
-                      <ArrowRightIcon size={17} />
-                    </button>
-                  </div>
-                  {connectForm.kind === 'webdav' ? (
-                    <p className="panel-note">
-                      地址要填到 WebDAV 的实际入口：很多 NAS 把它挂在某个前缀下（例如
-                      http://192.168.1.10:5005/webdav/备份/Steam截图）。只填到主机名时，应用会自动试
-                      /webdav、/dav 这类常见前缀。
-                    </p>
-                  ) : (
-                    <p className="panel-note">
-                      目录里会自己建 steam-gallery-v1/&lt;备份 ID&gt;/，放原图与记录；不写别的东西，也不改目录里已有的文件。
-                    </p>
-                  )}
-                </form>
-              )}
-              {capabilities ? (
-                <ul className="capability-list">
-                  {capabilities.map((item) => (
-                    <li key={item.name} className={item.ok ? 'ok' : 'fail'}>
-                      {item.ok ? <CheckIcon size={15} /> : <WarningCircleIcon size={15} />}
-                      <strong>{item.name}</strong>
-                      <span>{item.detail}</span>
-                    </li>
-                  ))}
-                </ul>
-              ) : null}
+                      </SettingsRow>
+                    ) : (
+                      <>
+                        <SettingsRow title="地址" description="填到 WebDAV 的实际入口；只填主机名时会自动试 /webdav、/dav 这类常见前缀">
+                          <input
+                            className="set-input-grow"
+                            type="url"
+                            placeholder="https://dav.example.com/screenshots/"
+                            required
+                            autoComplete="off"
+                            aria-label="WebDAV 地址"
+                            value={connectForm.baseUrl}
+                            onChange={(event) => setConnectForm({ ...connectForm, baseUrl: event.target.value })}
+                          />
+                          <button type="button" disabled={connectForm.baseUrl.trim().length === 0} onClick={() => setBrowserOpen(true)}>
+                            浏览…
+                          </button>
+                        </SettingsRow>
+                        <SettingsRow title="用户名">
+                          <input
+                            autoComplete="off"
+                            aria-label="用户名"
+                            value={connectForm.username}
+                            onChange={(event) => setConnectForm({ ...connectForm, username: event.target.value })}
+                          />
+                        </SettingsRow>
+                        <SettingsRow title="密码" description="应用专用密码也可以">
+                          <input
+                            type="password"
+                            autoComplete="new-password"
+                            aria-label="密码 / 应用专用密码"
+                            value={connectForm.password}
+                            onChange={(event) => setConnectForm({ ...connectForm, password: event.target.value })}
+                          />
+                        </SettingsRow>
+                      </>
+                    )}
+                    <SettingsFooter>
+                      <span className="set-footer-note">
+                        {connectForm.kind === 'folder'
+                          ? '备份直接写进这个目录，里面会自己建 steam-gallery-v1/<备份 ID>/，不改已有文件'
+                          : '密码只保存在本机系统加密存储，不写入数据库，也不进日志'}
+                      </span>
+                      <button type="submit" className="primary" disabled={connecting}>
+                        {connecting ? '连接中…' : '测试并连接'}
+                      </button>
+                    </SettingsFooter>
+                  </form>
+                )}
+                {capabilities ? (
+                  <ul className="capability-list">
+                    {capabilities.map((item) => (
+                      <li key={item.name} className={item.ok ? 'ok' : 'fail'}>
+                        {item.ok ? <CheckIcon size={15} /> : <WarningCircleIcon size={15} />}
+                        <strong>{item.name}</strong>
+                        <span>{item.detail}</span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+              </SettingsExpander>
               {remoteConnected ? (
-                <div className="form-footer">
-                  <span>
-                    {remoteState?.kind === 'folder' ? '目录' : 'WebDAV'} {remoteState?.baseUrl}
-                  </span>
-                  <div className="actions">
-                    <button onClick={() => void disconnectRemoteAction()}>
-                      {remoteState?.kind === 'folder' ? '断开连接' : '断开并删除本机凭据'}
-                    </button>
-                  </div>
-                </div>
+                <SettingsCard
+                  icon={<TrashIcon />}
+                  title="断开当前连接"
+                  description={`${remoteState?.kind === 'folder' ? '目录' : 'WebDAV'} ${remoteState?.baseUrl ?? ''}${remoteState?.kind === 'folder' ? '' : ' · 同时删除本机保存的凭据'}`}
+                >
+                  <button onClick={() => void disconnectRemoteAction()}>断开</button>
+                </SettingsCard>
               ) : null}
-            </section>
+            </SettingsGroup>
 
-
-            <section className="settings-card">
-              <div className="section-heading">
-                <div>
-                  <h2>日常使用</h2>
-                  <p>让收集和备份自己跑起来，平时不用一直手动点。</p>
-                </div>
-                <GearSixIcon size={23} />
-              </div>
-              <div className="toggle-list">
-                <label className="toggle-row">
+            <SettingsGroup title="日常使用">
+              <SettingsCard icon={<ImageSquareIcon />} title="图片优先原图" description="直接显示高清原图，不用来源自带的约 200px 缩略图；关闭后先给缩略图，省内存">
+                <Switch
+                  label="图片优先原图"
+                  checked={settings?.preferOriginalImages !== false}
+                  onChange={(checked) => void patchSettings({ preferOriginalImages: checked })}
+                />
+              </SettingsCard>
+              <SettingsExpander
+                icon={<TimerIcon />}
+                title="后台自动收集"
+                description="按间隔增量扫描 Steam 来源，新截图会自动纳入备份范围"
+                control={
+                  <Switch label="后台自动收集" checked={settings?.autoCollect === true} onChange={(checked) => void patchSettings({ autoCollect: checked })} />
+                }
+                open={settings?.autoCollect === true}
+              >
+                <SettingsRow title="收集间隔" description="5–1440 分钟">
                   <input
-                    type="checkbox"
-                    checked={settings?.preferOriginalImages !== false}
-                    onChange={(event) =>
-                      void patchSettings({ preferOriginalImages: event.target.checked })
-                    }
-                  />
-                  <span>
-                    <strong>图片优先原图</strong>
-                    <small>
-                      直接显示高清原图，不用来源自带的约 200px 缩略图；占用更高但不会发虚。关闭后先给缩略图省资源。
-                    </small>
-                  </span>
-                </label>
-                <label className="toggle-row">
-                  <input
-                    type="checkbox"
-                    checked={settings?.autoCollect === true}
-                    onChange={(event) => void patchSettings({ autoCollect: event.target.checked })}
-                  />
-                  <span>
-                    <strong>后台自动收集</strong>
-                    <small>按间隔增量扫描 Steam 来源，新截图会自动纳入备份范围</small>
-                  </span>
-                </label>
-                <label className="toggle-row">
-                  <span>
-                    <strong>收集间隔</strong>
-                    <small>分钟；仅在开启自动收集时生效</small>
-                  </span>
-                  <input
-                    className="number-input"
+                    className="number-input set-input-short"
                     type="number"
                     min={5}
                     max={1440}
+                    aria-label="收集间隔（分钟）"
                     value={settings?.autoCollectIntervalMinutes ?? 60}
                     onChange={(event) =>
                       void patchSettings({
@@ -1677,163 +1610,107 @@ export function App() {
                       })
                     }
                   />
-                </label>
-                <label className="toggle-row">
-                  <input
-                    type="checkbox"
+                  <span>分钟</span>
+                </SettingsRow>
+                <SettingsRow title="收集后自动备份到远端" description={remoteConnected || targets.length > 0 ? '每轮收集完顺带上传' : '需要先添加备份地址；没有地址时会跳过并记录'}>
+                  <Switch
+                    label="收集后自动备份到远端"
                     checked={settings?.autoBackup === true}
-                    onChange={(event) => void patchSettings({ autoBackup: event.target.checked })}
+                    onChange={(checked) => void patchSettings({ autoBackup: checked })}
                   />
-                  <span>
-                    <strong>收集后自动备份到远端</strong>
-                    <small>需要已连接远端存储；未连接时会跳过并记录</small>
-                  </span>
-                </label>
-                <label className="toggle-row">
-                  <input
-                    type="checkbox"
-                    checked={settings?.closeToTray === true}
-                    onChange={(event) => void patchSettings({ closeToTray: event.target.checked })}
-                  />
-                  <span>
-                    <strong>关闭窗口时留在托盘</strong>
-                    <small>任务继续执行；从托盘菜单或退出应用才真正结束</small>
-                  </span>
-                </label>
-                <label className="toggle-row">
-                  <input
-                    type="checkbox"
-                    checked={settings?.launchAtLogin === true}
-                    onChange={(event) => void patchSettings({ launchAtLogin: event.target.checked })}
-                  />
-                  <span>
-                    <strong>开机自动启动</strong>
-                    <small>登录后直接开始后台收集</small>
-                  </span>
-                </label>
-                <label className="toggle-row">
-                  <input
-                    type="checkbox"
-                    checked={settings?.autoCheckUpdates !== false}
-                    onChange={(event) =>
-                      void patchSettings({ autoCheckUpdates: event.target.checked })
-                    }
-                  />
-                  <span>
-                    <strong>自动检查更新</strong>
-                    <small>启动一分钟后查一次，之后每 6 小时一次；查到就在后台下好，退出时装上</small>
-                  </span>
-                </label>
-              </div>
-              <p className="panel-note">
+                </SettingsRow>
+              </SettingsExpander>
+              <SettingsCard icon={<TrayIcon />} title="关闭窗口时留在托盘" description="任务继续执行；从托盘菜单退出才真正结束">
+                <Switch label="关闭窗口时留在托盘" checked={settings?.closeToTray === true} onChange={(checked) => void patchSettings({ closeToTray: checked })} />
+              </SettingsCard>
+              <SettingsCard icon={<PowerIcon />} title="开机自动启动" description="登录 Windows 后直接开始后台收集">
+                <Switch label="开机自动启动" checked={settings?.launchAtLogin === true} onChange={(checked) => void patchSettings({ launchAtLogin: checked })} />
+              </SettingsCard>
+              <p className="set-meta">
                 预览缓存：{previewState ? `${previewState.count} 张 / ${formatBytes(previewState.bytes)}` : '读取中…'}
-                {previewState && previewState.pending > 0
-                  ? ` · 后台待生成 ${previewState.pending} 张`
-                  : ''}
-                （浏览时自动补齐，可随时删除重建）
+                {previewState && previewState.pending > 0 ? ` · 后台待生成 ${previewState.pending} 张` : ''}（浏览时自动补齐，可随时删除重建）
               </p>
-            </section>
+            </SettingsGroup>
 
-            <section className="settings-card">
-              <div className="section-heading">
-                <div>
-                  <h2>版本与更新</h2>
-                  <p>更新来自 GitHub Releases；下载完可以选择重启安装，或下次退出时自动装上。</p>
-                </div>
-                <ArrowClockwiseIcon size={23} />
-              </div>
-              <div className="directory-field">
-                <span>
-                  当前版本 {appVersion}
-                  {updateState?.availableVersion && updateState.phase !== 'up-to-date'
-                    ? ` · 可更新到 ${updateState.availableVersion}`
-                    : ''}
-                </span>
-                <div className="actions">
-                  {updateState?.phase === 'downloaded' ? (
-                    <button className="primary" onClick={() => void installUpdate()}>
-                      重启并安装
-                    </button>
-                  ) : null}
-                  {updateState?.phase === 'available' ? (
-                    <button
-                      className="primary"
-                      disabled={updateBusy}
-                      onClick={() => void runUpdateAction('downloadUpdate')}
-                    >
-                      下载更新
-                    </button>
-                  ) : null}
-                  <button
-                    disabled={updateBusy || updateState?.phase === 'disabled'}
-                    onClick={() => void runUpdateAction('checkForUpdates')}
-                  >
-                    {updateState?.phase === 'checking' ? '检查中…' : '检查更新'}
-                  </button>
-                </div>
-              </div>
-              {updateState?.phase === 'downloading' && updateState.progress ? (
-                <p className="panel-note">
-                  正在下载 {updateState.availableVersion}：{updateState.progress.percent}%
-                  {updateState.progress.total > 0
-                    ? `（${formatBytes(updateState.progress.transferred)} / ${formatBytes(updateState.progress.total)}）`
-                    : ''}
-                </p>
-              ) : null}
-              {updateState?.phase === 'disabled' ? (
-                <p className="panel-note">
-                  当前是开发运行或工具模式，不连接更新源；安装版会自动检查。
-                </p>
-              ) : null}
-              {updateState?.errorMessage ? (
-                <p className="panel-note">上次检查：{updateState.errorMessage}</p>
-              ) : null}
-              {updateState?.releaseNotes && updateState.phase !== 'up-to-date' ? (
-                <details className="update-notes">
-                  <summary>本版更新内容</summary>
-                  <div className="update-notes__body">
-                    {parseReleaseNotes(updateState.releaseNotes).map((group, groupIndex) => (
-                      <div className="update-notes__group" key={groupIndex}>
-                        {group.title ? <strong>{group.title}</strong> : null}
-                        <ul>
-                          {group.items.map((item, itemIndex) => (
-                            <li key={itemIndex}>
-                              <InlineTokens tokens={parseInlineMarkdown(item)} />
-                            </li>
-                          ))}
-                        </ul>
-                      </div>
-                    ))}
-                  </div>
-                </details>
-              ) : null}
-            </section>
-
-            <section className="about-row">
-              <div>
-                <strong>
-                  拾光 <span className="muted">/ Steam 截图管理器</span>
-                </strong>
-                <p>本地索引 · {appVersion}</p>
-              </div>
-              <button className="text-button" onClick={() => setDiagnostics(!diagnostics)}>
-                {diagnostics ? '收起工程诊断' : '工程诊断'}
-              </button>
-            </section>
-            {diagnostics && (
-              <section className="settings-card diagnostics">
-                {!hasApi ? (
-                  <p>工程诊断需要在 Electron 桌面应用中打开。</p>
-                ) : (
+            <SettingsGroup title="版本与更新">
+              <SettingsCard icon={<ArrowClockwiseIcon />} title="自动检查更新" description="启动一分钟后查一次，之后每 6 小时一次；查到就在后台下好，退出时装上">
+                <Switch
+                  label="自动检查更新"
+                  checked={settings?.autoCheckUpdates !== false}
+                  onChange={(checked) => void patchSettings({ autoCheckUpdates: checked })}
+                />
+              </SettingsCard>
+              <SettingsExpander
+                icon={<InfoIcon />}
+                title={`拾光 · Steam 截图管理器 ${appVersion}`}
+                description={
+                  updateState?.phase === 'downloading' && updateState.progress
+                    ? `正在下载 ${updateState.availableVersion}：${updateState.progress.percent}%${
+                        updateState.progress.total > 0
+                          ? `（${formatBytes(updateState.progress.transferred)} / ${formatBytes(updateState.progress.total)}）`
+                          : ''
+                      }`
+                    : updateState?.phase === 'disabled'
+                      ? '当前是开发运行或工具模式，不连接更新源；安装版会自动检查'
+                      : updateState?.availableVersion && updateState.phase !== 'up-to-date'
+                        ? `可更新到 ${updateState.availableVersion}`
+                        : '更新来自 GitHub Releases；下载完可以选择重启安装，或下次退出时自动装上'
+                }
+                control={
                   <>
-                    <p className="panel-note">
-                      下方保留原有工程诊断。数据库自检和目录选择会调用真实的桌面接口。
-                    </p>
-                    <Diagnostics />
+                    {updateState?.phase === 'downloaded' ? (
+                      <button className="primary" onClick={() => void installUpdate()}>
+                        重启并安装
+                      </button>
+                    ) : null}
+                    {updateState?.phase === 'available' ? (
+                      <button className="primary" disabled={updateBusy} onClick={() => void runUpdateAction('downloadUpdate')}>
+                        下载更新
+                      </button>
+                    ) : null}
+                    <button disabled={updateBusy || updateState?.phase === 'disabled'} onClick={() => void runUpdateAction('checkForUpdates')}>
+                      {updateState?.phase === 'checking' ? '检查中…' : '检查更新'}
+                    </button>
                   </>
-                )}
-              </section>
-            )}
+                }
+                open={(updateState?.releaseNotes && updateState.phase !== 'up-to-date') || diagnostics ? true : undefined}
+              >
+                {updateState?.errorMessage ? (
+                  <SettingsRow>
+                    <p className="set-note set-error">上次检查：{updateState.errorMessage}</p>
+                  </SettingsRow>
+                ) : null}
+                {updateState?.releaseNotes && updateState.phase !== 'up-to-date' ? (
+                  <SettingsRow wide title="本版更新内容">
+                    <div className="update-notes__body">
+                      {parseReleaseNotes(updateState.releaseNotes).map((group, groupIndex) => (
+                        <div className="update-notes__group" key={groupIndex}>
+                          {group.title ? <strong>{group.title}</strong> : null}
+                          <ul>
+                            {group.items.map((item, itemIndex) => (
+                              <li key={itemIndex}>
+                                <InlineTokens tokens={parseInlineMarkdown(item)} />
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      ))}
+                    </div>
+                  </SettingsRow>
+                ) : null}
+                <SettingsRow title="工程诊断" description="数据库自检、目录选择等调用真实的桌面接口">
+                  <button onClick={() => setDiagnostics(!diagnostics)} aria-expanded={diagnostics}>
+                    <WrenchIcon size={16} />
+                    {diagnostics ? '收起' : '展开'}
+                  </button>
+                </SettingsRow>
+                {diagnostics ? (
+                  <div className="settings-card diagnostics">
+                    {!hasApi ? <p>工程诊断需要在 Electron 桌面应用中打开。</p> : <Diagnostics />}
+                  </div>
+                ) : null}
+              </SettingsExpander>
+            </SettingsGroup>
           </div>
         )}
         <footer className="page-footer">

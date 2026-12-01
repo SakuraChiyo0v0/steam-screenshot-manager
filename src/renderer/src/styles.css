@@ -6,7 +6,7 @@
 .steam-restore-fields select { width: 100%; min-width: 0; }
 :root {
   font-family: 'Segoe UI', 'Microsoft YaHei', sans-serif;
-  font-size: 14px;
+  font-size: var(--text-lg);
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   color-scheme: dark;
@@ -57,7 +57,7 @@ button {
   justify-content: center;
   gap: 8px;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   padding: 10px 15px;
   background: var(--surface);
   color: var(--text);
@@ -88,7 +88,7 @@ select {
   color: var(--text);
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   padding: 10px 12px;
   min-width: 0;
 }
@@ -107,7 +107,7 @@ h1 {
   line-height: 1.4;
 }
 h2 {
-  font-size: 16px;
+  font-size: var(--text-xl);
   font-weight: 600;
 }
 p {
@@ -123,7 +123,7 @@ img {
   color: var(--muted);
 }
 .small {
-  font-size: 12px;
+  font-size: var(--text-sm);
 }
 .mono {
   font-family: Consolas, monospace;
@@ -154,11 +154,11 @@ img {
 .demo-pill {
   display: inline-flex;
   align-items: center;
-  font-size: 11px;
+  font-size: var(--text-xs);
   font-weight: 400;
   padding: 3px 7px;
   background: var(--raised);
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   color: var(--muted);
   white-space: nowrap;
 }
@@ -188,7 +188,7 @@ img {
   place-items: center;
   width: 39px;
   height: 42px;
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   background: var(--accent-soft);
   color: var(--accent);
 }
@@ -199,13 +199,13 @@ img {
 }
 .brand span:not(.brand-mark) {
   display: block;
-  font-size: 8px;
+  font-size: var(--text-xs);
   letter-spacing: 1.15px;
   color: var(--muted);
   margin-top: 4px;
 }
 .sidebar-label {
-  font-size: 11px;
+  font-size: var(--text-xs);
   letter-spacing: 1px;
   color: var(--muted);
   padding: 0 14px;
@@ -231,7 +231,7 @@ img {
 }
 .nav-item small {
   margin-left: auto;
-  font-size: 11px;
+  font-size: var(--text-xs);
   color: var(--muted);
 }
 .sidebar-bottom {
@@ -255,12 +255,12 @@ img {
 }
 .storage-card strong {
   font-weight: 500;
-  font-size: 11px;
+  font-size: var(--text-xs);
   display: block;
 }
 .storage-card span {
   display: block;
-  font-size: 9px;
+  font-size: var(--text-xs);
   color: var(--muted);
   margin-top: 5px;
 }
@@ -277,7 +277,7 @@ img {
   background: var(--bg);
   padding: 3px;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   gap: 2px;
 }
 .theme-switch button {
@@ -285,14 +285,14 @@ img {
   border: 0;
   background: transparent;
   color: var(--muted);
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
 }
 .theme-switch button.active {
   background: var(--raised);
   color: var(--text);
 }
 .preview-tag {
-  font-size: 10px;
+  font-size: var(--text-xs);
   color: var(--muted);
 }
 .main-content {
@@ -311,14 +311,14 @@ img {
 }
 .page-header p {
   color: var(--muted);
-  font-size: 13px;
+  font-size: var(--text-md);
   margin-top: 8px;
 }
 .page-header > .primary {
   padding: 11px 19px;
 }
 .back-link {
-  font-size: 12px;
+  font-size: var(--text-sm);
   margin-top: -18px;
   margin-bottom: 9px;
   color: var(--muted);
@@ -341,7 +341,7 @@ img {
   border: 0;
   background: transparent;
   color: var(--muted);
-  font-size: 13px;
+  font-size: var(--text-md);
   padding: 9px 13px;
   white-space: nowrap;
 }
@@ -350,7 +350,7 @@ img {
   color: var(--text);
 }
 .tabs small {
-  font-size: 10px;
+  font-size: var(--text-xs);
   color: var(--muted);
   margin-left: 2px;
 }
@@ -358,7 +358,7 @@ img {
   display: flex;
   align-items: center;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   padding: 0 11px;
   color: var(--muted);
   background: var(--surface);
@@ -371,7 +371,7 @@ img {
   border: 0;
   background: transparent;
   outline-offset: 1px;
-  font-size: 12px;
+  font-size: var(--text-sm);
 }
 .search-control .icon-button {
   padding: 2px;
@@ -382,7 +382,7 @@ img {
   justify-content: space-between;
   gap: 15px;
   padding: 22px 0 18px;
-  font-size: 12px;
+  font-size: var(--text-sm);
   color: var(--muted);
 }
 .result-toolbar .demo-pill {
@@ -394,7 +394,7 @@ img {
   gap: 8px;
 }
 .sort-label select {
-  font-size: 12px;
+  font-size: var(--text-sm);
   padding: 5px 8px;
   border: 0;
   background: transparent;
@@ -409,7 +409,7 @@ img {
 .shot-card {
   display: block;
   text-align: left;
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   overflow: hidden;
   padding: 0;
   background: var(--surface);
@@ -444,8 +444,8 @@ img {
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 10px;
-  border-radius: 5px;
+  font-size: var(--text-xs);
+  border-radius: var(--radius-sm);
   background: #101716d9;
   color: #f6faf7;
   padding: 5px 7px;
@@ -473,11 +473,11 @@ img {
   padding: 19px 18px 16px;
 }
 .card-body h2 {
-  font-size: 16px;
+  font-size: var(--text-xl);
   letter-spacing: 0.1px;
 }
 .card-body p {
-  font-size: 10px;
+  font-size: var(--text-xs);
   letter-spacing: 0.6px;
   color: var(--muted);
   margin-top: 7px;
@@ -488,7 +488,7 @@ img {
 .card-meta {
   display: flex;
   justify-content: space-between;
-  font-size: 11px;
+  font-size: var(--text-xs);
   color: var(--muted);
   margin-top: 24px;
   gap: 10px;
@@ -498,14 +498,14 @@ img {
   justify-content: space-between;
   gap: 12px;
   padding: 15px;
-  font-size: 12px;
+  font-size: var(--text-sm);
 }
 .shot-caption strong {
   font-weight: 500;
 }
 .shot-caption span {
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--text-xs);
 }
 .page-footer {
   margin-top: auto;
@@ -513,7 +513,7 @@ img {
   display: flex;
   justify-content: space-between;
   gap: 12px;
-  font-size: 10px;
+  font-size: var(--text-xs);
   color: var(--muted);
 }
 .empty-state {
@@ -532,7 +532,7 @@ img {
   margin-top: 7px;
 }
 .empty-state p {
-  font-size: 13px;
+  font-size: var(--text-md);
 }
 .connection-banner {
   display: flex;
@@ -540,13 +540,13 @@ img {
   gap: 19px;
   padding: 25px;
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   background: var(--surface);
   margin-bottom: 35px;
 }
 .connection-banner p,
 .section-heading p {
-  font-size: 12px;
+  font-size: var(--text-sm);
   color: var(--muted);
   margin-top: 8px;
 }
@@ -561,7 +561,7 @@ img {
   height: 52px;
   background: var(--accent-soft);
   color: var(--accent);
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
 }
 .section-heading {
   display: flex;
@@ -572,7 +572,7 @@ img {
 }
 .task-panel {
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   background: var(--surface);
 }
 .task-toolbar {
@@ -594,26 +594,26 @@ img {
   width: 92px;
   aspect-ratio: 16/9;
   object-fit: cover;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
 }
 .task-row > div {
   flex: 1;
 }
 .task-row strong {
-  font-size: 13px;
+  font-size: var(--text-md);
   font-weight: 500;
 }
 .task-row div span {
   display: block;
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--text-xs);
   margin-top: 7px;
 }
 .task-state {
   display: flex;
   gap: 7px;
   align-items: center;
-  font-size: 12px;
+  font-size: var(--text-sm);
   white-space: nowrap;
 }
 .state-0 {
@@ -627,7 +627,7 @@ img {
 }
 .panel-note {
   padding: 16px 22px;
-  font-size: 12px;
+  font-size: var(--text-sm);
   color: var(--muted);
 }
 .settings-stack {
@@ -636,7 +636,7 @@ img {
 .settings-card {
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   padding: 25px;
   margin-bottom: 20px;
 }
@@ -667,7 +667,7 @@ img {
   display: flex;
   flex-direction: column;
   gap: 9px;
-  font-size: 12px;
+  font-size: var(--text-sm);
 }
 .full-width {
   grid-column: 1/-1;
@@ -681,7 +681,7 @@ img {
   align-items: center;
   gap: 16px;
   margin-top: 23px;
-  font-size: 11px;
+  font-size: var(--text-xs);
   color: var(--muted);
 }
 .directory-field {
@@ -691,9 +691,9 @@ img {
   padding: 11px 12px;
   background: var(--bg);
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--text-sm);
 }
 .directory-field button {
   margin-left: auto;
@@ -707,11 +707,11 @@ img {
   gap: 14px;
 }
 .about-row strong {
-  font-size: 12px;
+  font-size: var(--text-sm);
   font-weight: 500;
 }
 .about-row p {
-  font-size: 10px;
+  font-size: var(--text-xs);
   color: var(--muted);
   margin-top: 6px;
 }
@@ -738,7 +738,7 @@ img {
 }
 .diagnostics .hint,
 .diagnostics .boundary {
-  font-size: 12px;
+  font-size: var(--text-sm);
   color: var(--muted);
   margin-top: 15px;
 }
@@ -747,7 +747,7 @@ dialog {
   background: var(--surface);
   border: 1px solid var(--border);
   padding: 0;
-  border-radius: 14px;
+  border-radius: var(--radius-lg);
   box-shadow: 0 25px 100px #0005;
 }
 dialog::backdrop {
@@ -764,7 +764,7 @@ dialog::backdrop {
   padding: 26px;
 }
 .modal-content > .muted {
-  font-size: 12px;
+  font-size: var(--text-sm);
 }
 .collect-list {
   margin: 24px 0;
@@ -777,7 +777,7 @@ dialog::backdrop {
   align-items: center;
   gap: 13px;
   padding: 9px;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   border: 1px solid var(--border);
   cursor: pointer;
 }
@@ -793,14 +793,14 @@ dialog::backdrop {
   width: 66px;
   aspect-ratio: 16/9;
   object-fit: cover;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
 }
 .collect-list span {
-  font-size: 13px;
+  font-size: var(--text-md);
 }
 .collect-list small {
   display: block;
-  font-size: 10px;
+  font-size: var(--text-xs);
   color: var(--muted);
   margin-top: 5px;
 }
@@ -808,7 +808,7 @@ dialog::backdrop {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  font-size: 12px;
+  font-size: var(--text-sm);
 }
 .toast {
   position: fixed;
@@ -818,7 +818,7 @@ dialog::backdrop {
   max-width: calc(100vw - 30px);
   padding: 15px 18px;
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   background: var(--raised);
   color: var(--text);
   box-shadow: 0 8px 40px #0004;
@@ -826,7 +826,7 @@ dialog::backdrop {
   display: flex;
   align-items: center;
   gap: 20px;
-  font-size: 13px;
+  font-size: var(--text-md);
 }
 .toast button {
   padding: 2px;
@@ -862,11 +862,11 @@ dialog::backdrop {
   gap: 6px;
 }
 .viewer-heading strong {
-  font-size: 14px;
+  font-size: var(--text-lg);
   font-weight: 600;
 }
 .viewer-heading span {
-  font-size: 11px;
+  font-size: var(--text-xs);
   color: var(--muted);
 }
 .viewer-tools {
@@ -875,7 +875,7 @@ dialog::backdrop {
   margin-left: auto;
 }
 .viewer-tools button {
-  font-size: 12px;
+  font-size: var(--text-sm);
 }
 .viewer-tools button.selected {
   border-color: var(--accent);
@@ -933,7 +933,7 @@ dialog::backdrop {
   border: 0;
   color: var(--text);
   background: var(--surface);
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
 }
 .image-arrow.previous {
   left: 15px;
@@ -950,7 +950,7 @@ dialog::backdrop {
   background: var(--surface);
 }
 .eyebrow {
-  font-size: 11px;
+  font-size: var(--text-xs);
   color: var(--muted);
   margin-bottom: 17px;
 }
@@ -959,7 +959,7 @@ dialog::backdrop {
   margin-bottom: 30px;
 }
 .image-details dl {
-  font-size: 12px;
+  font-size: var(--text-sm);
 }
 .image-details dt {
   color: var(--muted);
@@ -978,7 +978,7 @@ dialog::backdrop {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-size: 11px;
+  font-size: var(--text-xs);
   margin-bottom: 16px;
 }
 .filmstrip {
@@ -993,7 +993,7 @@ dialog::backdrop {
   position: relative;
   border: 2px solid transparent;
   padding: 3px;
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   flex: 0 0 122px;
   background: transparent;
   opacity: 0.6;
@@ -1009,7 +1009,7 @@ dialog::backdrop {
   width: 100%;
   aspect-ratio: 16/9;
   object-fit: cover;
-  border-radius: 3px;
+  border-radius: var(--radius-sm);
 }
 .filmstrip button span {
   position: absolute;
@@ -1017,9 +1017,9 @@ dialog::backdrop {
   right: 8px;
   background: #101716d9;
   color: white;
-  font-size: 9px;
+  font-size: var(--text-xs);
   padding: 2px 5px;
-  border-radius: 3px;
+  border-radius: var(--radius-sm);
 }
 @media (min-width: 1500px) {
   .main-content {
@@ -1067,7 +1067,7 @@ dialog::backdrop {
     padding: 0 6px;
   }
   .brand span:not(.brand-mark) {
-    font-size: 7px;
+    font-size: var(--text-xs);
   }
   .image-details {
     width: 240px;
@@ -1113,11 +1113,11 @@ dialog::backdrop {
     font-size: 25px;
   }
   .page-header > .primary {
-    font-size: 12px;
+    font-size: var(--text-sm);
     padding: 10px;
   }
   .page-header p {
-    font-size: 11px;
+    font-size: var(--text-xs);
   }
   .game-grid,
   .shot-grid {
@@ -1127,14 +1127,14 @@ dialog::backdrop {
     padding: 14px;
   }
   .card-body h2 {
-    font-size: 14px;
+    font-size: var(--text-lg);
   }
   .card-meta {
     margin-top: 17px;
-    font-size: 10px;
+    font-size: var(--text-xs);
   }
   .card-body p {
-    font-size: 8px;
+    font-size: var(--text-xs);
   }
   .search-control {
     width: 100%;
@@ -1143,7 +1143,7 @@ dialog::backdrop {
     width: 100%;
   }
   .page-footer {
-    font-size: 9px;
+    font-size: var(--text-xs);
     flex-wrap: wrap;
   }
   .connection-banner {
@@ -1163,7 +1163,7 @@ dialog::backdrop {
     flex-direction: column;
     padding: 16px 8px;
     gap: 9px;
-    font-size: 12px;
+    font-size: var(--text-sm);
   }
   .theme-options button svg:last-child:not(:first-child) {
     margin-left: 0;
@@ -1233,10 +1233,10 @@ dialog::backdrop {
     grid-template-columns: 1fr;
   }
   .theme-options button {
-    font-size: 11px;
+    font-size: var(--text-xs);
   }
   .tabs button {
-    font-size: 11px;
+    font-size: var(--text-xs);
   }
   .page-header {
     align-items: flex-start;
@@ -1248,10 +1248,10 @@ dialog::backdrop {
     margin-left: 0;
   }
   .result-toolbar {
-    font-size: 10px;
+    font-size: var(--text-xs);
   }
   .shot-caption {
-    font-size: 11px;
+    font-size: var(--text-xs);
   }
   .viewer-heading span {
     max-width: 140px;
@@ -1278,7 +1278,7 @@ dialog::backdrop {
   margin: 12px 0;
   padding: 12px 14px;
   border: 1px solid var(--accent);
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   background: var(--accent-soft);
   color: var(--text);
 }
@@ -1294,12 +1294,12 @@ dialog::backdrop {
 
 .error-banner strong {
   display: block;
-  font-size: 14px;
+  font-size: var(--text-lg);
 }
 
 .error-banner p {
   margin: 2px 0 0;
-  font-size: 13px;
+  font-size: var(--text-md);
   line-height: 1.5;
 }
 
@@ -1329,11 +1329,11 @@ dialog::backdrop {
   padding: 8px;
   text-align: center;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--text-sm);
 }
 
 .card-missing .text-button {
-  font-size: 12px;
+  font-size: var(--text-sm);
 }
 
 .image-unavailable {
@@ -1352,14 +1352,14 @@ dialog::backdrop {
 
 .image-unavailable h2 {
   margin: 0;
-  font-size: 16px;
+  font-size: var(--text-xl);
   color: var(--text);
 }
 
 .image-unavailable p {
   margin: 0;
   max-width: 460px;
-  font-size: 13px;
+  font-size: var(--text-md);
   line-height: 1.6;
 }
 
@@ -1403,9 +1403,9 @@ dialog::backdrop {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 12px;
+  font-size: var(--text-sm);
   padding: 5px 10px;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   border: 1px solid var(--border);
   background: var(--raised);
   color: var(--text);
@@ -1434,10 +1434,10 @@ dialog::backdrop {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 13px;
+  font-size: var(--text-md);
   color: var(--muted);
   padding: 7px 10px;
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   background: var(--raised);
 }
 
@@ -1493,13 +1493,13 @@ dialog::backdrop {
 }
 
 .toggle-row strong {
-  font-size: 14px;
+  font-size: var(--text-lg);
   color: var(--text);
 }
 
 .toggle-row small {
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--text-sm);
 }
 
 .toggle-row input[type='checkbox'] {
@@ -1541,7 +1541,7 @@ dialog::backdrop {
 }
 .sort-trigger {
   gap: 6px;
-  font-size: 12px;
+  font-size: var(--text-sm);
   padding: 5px 9px;
   border-color: transparent;
   background: transparent;
@@ -1565,16 +1565,16 @@ dialog::backdrop {
   min-width: 136px;
   padding: 6px;
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   background: var(--raised);
   box-shadow: 0 14px 30px rgba(0, 0, 0, 0.38);
 }
 .sort-menu-item {
   justify-content: space-between;
-  font-size: 12.5px;
+  font-size: var(--text-md);
   padding: 8px 10px;
   border: 0;
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   background: transparent;
 }
 .sort-menu-item:hover {
@@ -1588,14 +1588,14 @@ dialog::backdrop {
 /* 版本与更新：更新日志折叠区 */
 .update-notes {
   margin-top: 10px;
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   border: 1px solid var(--line, rgba(127, 127, 127, 0.25));
   padding: 8px 12px;
 }
 
 .update-notes summary {
   cursor: pointer;
-  font-size: 13px;
+  font-size: var(--text-md);
   opacity: 0.85;
 }
 
@@ -1605,7 +1605,7 @@ dialog::backdrop {
   overflow: auto;
   display: grid;
   gap: 10px;
-  font-size: 12px;
+  font-size: var(--text-sm);
   line-height: 1.65;
   opacity: 0.92;
 }
@@ -1613,7 +1613,7 @@ dialog::backdrop {
 .update-notes__group > strong {
   display: block;
   margin-bottom: 4px;
-  font-size: 12px;
+  font-size: var(--text-sm);
   font-weight: 600;
 }
 
@@ -1627,7 +1627,7 @@ dialog::backdrop {
 /* 行内代码：路径、文件名（/webdav、req.url 之类） */
 .update-notes__code {
   padding: 1px 5px;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   border: 1px solid var(--border);
   background: var(--raised);
   font-family: ui-monospace, Consolas, 'Courier New', monospace;
@@ -1647,7 +1647,7 @@ dialog::backdrop {
   align-items: center;
   gap: 12px;
   padding: 12px 14px;
-  border-radius: 14px;
+  border-radius: var(--radius-lg);
   border: 1px solid var(--border, rgba(0, 0, 0, 0.08));
   background: var(--surface, rgba(255, 255, 255, 0.72));
 }
@@ -1697,7 +1697,7 @@ dialog.remote-browser {
   padding: 2px 4px;
   cursor: pointer;
   color: inherit;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
 }
 .remote-browser-path .crumb button:hover { background: rgba(0, 0, 0, 0.06); }
 .remote-browser-list {
@@ -1716,7 +1716,7 @@ dialog.remote-browser {
   width: 100%;
   padding: 9px 10px;
   border: 0;
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   background: none;
   cursor: pointer;
   text-align: left;
@@ -1766,7 +1766,7 @@ dialog.remote-browser {
   align-items: center;
   gap: 10px;
   padding: 8px 10px;
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
 }
 .setup-checklist li.next { background: rgba(47, 133, 90, 0.08); }
 .setup-checklist li.done { opacity: 0.62; }
@@ -1796,7 +1796,7 @@ dialog.remote-browser {
   display: grid;
   gap: 2px;
   padding: 12px 14px;
-  border-radius: 14px;
+  border-radius: var(--radius-lg);
   background: rgba(0, 0, 0, 0.035);
 }
 .sync-overview .flow-node strong { font-size: 0.9rem; }
@@ -1835,7 +1835,7 @@ dialog.remote-browser {
   display: grid;
   gap: 2px;
   padding: 10px 12px;
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   background: rgba(0, 0, 0, 0.035);
   font-size: 0.8rem;
 }
@@ -1849,7 +1849,7 @@ dialog.remote-browser {
   align-items: center;
   gap: 10px;
   padding: 8px 12px;
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   background: rgba(0, 0, 0, 0.035);
   font-size: 0.84rem;
 }
@@ -1903,3 +1903,705 @@ dialog.remote-browser {
 
 .job-stopall { display: flex; align-items: center; justify-content: flex-end; gap: 10px; font-size: 0.78rem; }
 .job-stopall button { padding: 4px 10px; font-size: 0.78rem; }
+
+/* ================= Windows 11 设置卡片（对照 SettingsCard / SettingsExpander） =================
+ * 一个设置一张卡：图标 + 标题 + 一行说明在左，控件靠右；卡片之间 4px 缝，组之间 24px。
+ * 设置类页面（设置、同步中心）单列限宽，不再把字段铺成两栏、把说明挤成一大段。
+ * 组件见 SettingsUI.tsx。
+ */
+:root {
+  --text-xs: 11px;
+  --text-sm: 12px;
+  --text-md: 13px;
+  --text-lg: 14px;
+  --text-xl: 16px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --content-narrow: 960px;
+  --sunken: color-mix(in srgb, var(--bg) 55%, var(--surface));
+}
+
+.settings-page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  max-width: var(--content-narrow);
+  padding-bottom: var(--space-6);
+}
+
+.set-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin: 0 2px var(--space-2);
+}
+
+.set-group-head h2 {
+  font-size: var(--text-lg);
+  font-weight: 600;
+}
+
+.set-group-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.set-card,
+.set-expander {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+
+.set-card {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-3) var(--space-4);
+  min-height: 64px;
+  padding: var(--space-3) var(--space-4);
+}
+
+.set-expander > .set-card {
+  border: 0;
+  background: transparent;
+}
+
+.set-icon {
+  display: inline-flex;
+  flex: none;
+  width: 20px;
+  color: var(--text);
+  opacity: 0.85;
+}
+
+.set-icon svg {
+  width: 20px;
+  height: 20px;
+}
+
+.set-text {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+
+.set-title {
+  font-size: var(--text-lg);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.set-desc {
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.set-control {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+  margin-left: auto;
+  color: var(--muted);
+  font-size: var(--text-md);
+}
+
+.set-card-wide > .set-control,
+.set-row-wide > .set-control {
+  flex-basis: 100%;
+  justify-content: flex-start;
+  margin-left: 0;
+}
+
+.set-card-wide > .set-icon ~ .set-control {
+  padding-left: 36px;
+}
+
+/* 卡片里的输入控件：桌面尺寸，32px 高 */
+.set-control input:not([type='checkbox']),
+.set-control select {
+  height: 32px;
+  padding: 0 10px;
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+}
+
+.set-control select {
+  min-width: 200px;
+}
+
+.set-control input.set-input-short {
+  width: 96px;
+}
+
+.set-control .set-input-grow,
+.set-card-wide .set-control input:not([type='checkbox']) {
+  flex: 1;
+  min-width: 200px;
+}
+
+.set-control button,
+.set-footer button {
+  height: 32px;
+  padding: 0 12px;
+  border-radius: var(--radius-sm);
+  font-size: var(--text-md);
+}
+
+.set-control code,
+.set-desc code {
+  font-family: Consolas, 'Cascadia Mono', monospace;
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+
+/* ---- 可展开卡片 ---- */
+.set-control .set-toggle {
+  width: 28px;
+  height: 28px;
+  margin-right: -6px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+}
+
+.set-control .set-toggle:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.set-toggle svg {
+  transition: transform 0.15s;
+}
+
+.set-expander[data-open] .set-toggle svg {
+  transform: rotate(180deg);
+}
+
+.set-panel {
+  border-top: 1px solid var(--border);
+  border-radius: 0 0 var(--radius-md) var(--radius-md);
+  background: var(--sunken);
+}
+
+.set-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  min-height: 52px;
+  padding: 10px var(--space-4) 10px 52px;
+}
+
+.set-row + .set-row,
+.set-row + .set-footer,
+.set-list + .set-row,
+.set-row + .set-list,
+.set-list + .set-footer {
+  border-top: 1px solid var(--border);
+}
+
+.set-expander[data-flat] .set-row {
+  padding-left: var(--space-4);
+}
+
+.set-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding: 10px var(--space-4);
+}
+
+.set-footer > .set-footer-note {
+  margin-right: auto;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+
+/* 展开卡片里的勾选列表（恢复时选游戏） */
+.set-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: 280px;
+  overflow: auto;
+}
+
+.set-list > li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-height: 40px;
+  padding: 4px var(--space-4) 4px 52px;
+  font-size: var(--text-md);
+}
+
+.set-list > li + li {
+  border-top: 1px solid var(--border);
+}
+
+.set-list label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1;
+  min-width: 0;
+  cursor: pointer;
+}
+
+.set-list input[type='checkbox'] {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--accent);
+  flex: none;
+}
+
+.set-list .set-list-meta {
+  color: var(--muted);
+  font-size: var(--text-sm);
+  white-space: nowrap;
+}
+
+.set-note {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  line-height: 1.6;
+}
+
+.set-error {
+  color: #e08a8a;
+}
+
+:root[data-theme='light'] .set-error {
+  color: #b33a3a;
+}
+
+.set-meta {
+  margin: 2px 2px 0;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+
+/* ---- 开关：原生 checkbox 画成 Windows 的 ToggleSwitch ---- */
+.set-switch {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  cursor: pointer;
+  color: var(--text);
+  font-size: var(--text-md);
+}
+
+.set-switch input {
+  position: absolute;
+  right: 0;
+  opacity: 0;
+  width: 40px;
+  height: 20px;
+  margin: 0;
+  cursor: pointer;
+}
+
+.set-switch-track {
+  position: relative;
+  width: 40px;
+  height: 20px;
+  border: 1px solid var(--muted);
+  border-radius: 10px;
+  transition: background 0.15s, border-color 0.15s;
+}
+
+.set-switch-track::after {
+  content: '';
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--muted);
+  transition: transform 0.15s, background 0.15s;
+}
+
+.set-switch input:checked + .set-switch-track {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+
+.set-switch input:checked + .set-switch-track::after {
+  transform: translateX(20px);
+  background: var(--accent-text);
+}
+
+.set-switch input:focus-visible + .set-switch-track {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.set-switch input:disabled + .set-switch-track,
+.set-switch input:disabled ~ .set-switch-state {
+  opacity: 0.4;
+}
+
+.set-switch-state {
+  order: -1;
+  min-width: 1.2em;
+  color: var(--muted);
+  font-size: var(--text-md);
+}
+
+/* 状态标签：跟设置组标题同排 */
+.set-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: var(--raised);
+  color: var(--muted);
+  font-size: var(--text-sm);
+  white-space: nowrap;
+}
+
+.set-pill::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.set-pill[data-tone='ok'] {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+/* 外观三选一：一张卡里的分段选择，不再是三块大按钮 */
+.set-segmented {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg);
+}
+
+.set-segmented button {
+  height: 28px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  gap: 6px;
+}
+
+.set-segmented button[aria-pressed='true'] {
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18);
+}
+
+/* 远端能力自检结果：列在展开卡片里 */
+.set-panel .capability-list {
+  margin: 0;
+  padding: var(--space-2) var(--space-4) var(--space-2) 52px;
+}
+
+/* 恢复预览的逐张计划：小字号、最多 280px 高，自己滚动 */
+.set-plan {
+  max-height: 280px;
+  margin: var(--space-2) 0 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+
+.set-plan li {
+  padding: 3px 0;
+}
+
+.set-row details {
+  width: 100%;
+}
+
+.set-row summary {
+  cursor: pointer;
+  color: var(--accent);
+  font-size: var(--text-sm);
+}
+
+/* ================= 全站统一：页头、主区、按钮 =================
+ * 页标题 30px 在 Windows 桌面上偏大，收到 24px；按钮统一 32px 高、6px 圆角。
+ * 只改尺寸，不动配色与布局结构。
+ */
+h1 {
+  font-size: 24px;
+  letter-spacing: -0.4px;
+  line-height: 1.3;
+}
+
+.main-content {
+  padding: var(--space-6) var(--space-6) 0;
+}
+
+.page-header {
+  margin-bottom: var(--space-5);
+}
+
+.page-header p {
+  margin-top: var(--space-1);
+  font-size: var(--text-md);
+}
+
+/* 普通按钮 32px 高；依赖内边距撑高的（侧栏、卡片、标签、缩略图）保持 auto */
+.main-content button:not(.nav-item):not(.icon-button):not(.card-main):not(.back-link):not(.text-button):not(.tabs button):not(.set-toggle) {
+  height: 32px;
+  padding: 0 14px;
+  border-radius: var(--radius-sm);
+  font-size: var(--text-md);
+}
+
+.nav-item {
+  padding: 9px 14px;
+}
+
+.storage-card {
+  height: auto;
+  padding: 12px 10px;
+}
+
+.storage-card strong,
+.storage-card span {
+  font-size: var(--text-sm);
+}
+
+.main-content .page-header > .primary {
+  height: 36px;
+  padding: 0 16px;
+}
+
+.icon-button {
+  height: auto;
+  padding: 8px;
+}
+
+.game-card,
+.shot-card,
+.settings-card,
+.task-panel,
+.connection-banner {
+  border-radius: var(--radius-md);
+}
+
+/* 行内只有一个长输入框（地址、密钥）时，让控件区占满右侧，输入框能放得下 */
+.set-row > .set-control:has(.set-input-grow) {
+  flex: 1 1 320px;
+}
+
+.set-row .set-input-grow {
+  min-width: 260px;
+}
+
+/* 展开卡片里嵌的旧诊断面板：去掉自己的卡片边框，跟子行同一个底 */
+.set-panel .settings-card.diagnostics {
+  margin: 0;
+  padding: var(--space-4);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.set-panel .settings-card.diagnostics .panel-note {
+  padding: 0 0 var(--space-3);
+}
+
+/* 弹窗里的说明文字：不再套用整页的 16px 22px 内边距 */
+.collect-dialog .panel-note,
+.collect-dialog p.muted {
+  padding: var(--space-2) 0;
+}
+
+/* 没有标题的子行（一段说明、错误提示）：内容左对齐、占满，不当成靠右的控件 */
+.set-row-bare > .set-control {
+  flex: 1;
+  justify-content: flex-start;
+  margin-left: 0;
+}
+
+/* ---- 同步中心 / 任务条：沿用设置卡片，只补几处细节 ---- */
+.set-ok {
+  color: var(--accent);
+}
+
+.sync-steps {
+  display: grid;
+  gap: var(--space-1);
+  margin: var(--space-2) 2px 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--text-sm);
+}
+
+.sync-steps li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.set-card .target-state {
+  flex: none;
+}
+
+.set-card .set-desc .job-bar {
+  display: block;
+  height: 4px;
+  margin-top: var(--space-2);
+  border-radius: 999px;
+  background: var(--raised);
+  overflow: hidden;
+}
+
+.set-card .set-desc .job-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+}
+
+.set-card.job-row.failed {
+  border-color: rgba(197, 48, 48, 0.4);
+}
+
+.set-group-head button {
+  height: 28px;
+  padding: 0 10px;
+  font-size: var(--text-sm);
+}
+
+.set-card code {
+  font-family: Consolas, 'Cascadia Mono', monospace;
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+
+.set-title code {
+  font-size: var(--text-md);
+}
+
+.update-notes__body {
+  width: 100%;
+  font-size: var(--text-sm);
+}
+
+/* ---- Steam 录像、首页清单、播放器：对齐同一套尺寸 ---- */
+.clip-tabs {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg);
+  margin: 0 0 var(--space-3);
+}
+
+.clip-tabs button {
+  height: 28px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+}
+
+.clip-tabs [aria-pressed='true'] {
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18);
+}
+
+.clip-toolbar {
+  margin: 0 0 var(--space-4);
+}
+
+.clip-filters select {
+  height: 32px;
+  padding: 0 10px;
+  border-radius: var(--radius-sm);
+}
+
+.clip-grid {
+  gap: var(--space-3);
+}
+
+.clip-card {
+  border-radius: var(--radius-md);
+}
+
+.clip-card-body {
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+}
+
+.clip-cover > span {
+  border-radius: var(--radius-sm);
+  font-size: var(--text-xs);
+}
+
+.clip-player-body {
+  padding: var(--space-5);
+}
+
+/* 首页的新手清单：跟设置卡片同一个底、同一档字号 */
+.setup-checklist {
+  border-radius: var(--radius-md);
+  padding: var(--space-4);
+}
+
+.setup-checklist h2 {
+  font-size: var(--text-lg);
+  font-weight: 600;
+}
+
+.setup-checklist p {
+  font-size: var(--text-sm);
+}
+
+.setup-checklist li {
+  border-radius: var(--radius-sm);
+}
+
+.setup-checklist .step-main strong {
+  font-size: var(--text-md);
+  font-weight: 500;
+}
+
+.setup-checklist .step-main small {
+  font-size: var(--text-sm);
+}
+
+.empty-state {
+  border-radius: var(--radius-md);
+}
