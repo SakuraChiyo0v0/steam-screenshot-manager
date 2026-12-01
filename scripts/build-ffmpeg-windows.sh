@@ -44,10 +44,14 @@ prefix="$work_dir/x264-install"
 
 (
   cd "ffmpeg-$ffmpeg_version"
-  PKG_CONFIG_LIBDIR="$prefix/lib/pkgconfig" ./configure \
+  PKG_CONFIG_PATH= PKG_CONFIG_LIBDIR="$prefix/lib/pkgconfig" ./configure \
     --target-os=mingw32 --arch=x86_64 --enable-cross-compile --cross-prefix="$toolchain-" \
     --disable-autodetect --disable-doc --disable-ffplay --disable-shared --enable-static \
-    --enable-gpl --enable-version3 --enable-libx264 --pkg-config-flags=--static --extra-ldflags=-static
+    --enable-gpl --enable-version3 --enable-libx264 --pkg-config=pkg-config \
+    --pkg-config-flags=--static --extra-ldflags=-static || {
+      tail -n 80 ffbuild/config.log
+      exit 1
+    }
   make -j"$jobs" ffmpeg.exe ffprobe.exe
 )
 
