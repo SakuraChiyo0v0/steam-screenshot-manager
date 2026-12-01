@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, realpath, rm, symlink, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -36,7 +36,7 @@ function scan() {
 describe('Steam 剪辑目录', () => {
   it('从没有截图的账号发现剪辑，并按会话文件顺序读取', async () => {
     const directory = await steamClipsDirectory(root, 'userdata', '77', 'gamerecordings', 'clips')
-    expect(directory).toBe(folder)
+    expect(directory).toBe(await realpath(folder))
     const clipName = 'clip_438100_20261130_093000'
     await makeSession(clipName, 'bg_438100_20261130_092900', [
       'chunk-stream0-00006.m4s', 'init-stream0.m4s', 'chunk-stream0-00005.m4s',
@@ -67,6 +67,31 @@ describe('Steam 剪辑目录', () => {
     expect(clips.map(clip => [clip.gameId, clip.state])).toEqual([
       ['1', 'incomplete'], ['2', 'unsupported']
     ])
+  })
+
+  it('先规范化用户选择的根路径别名，并继续拒绝越界的子目录链接', async () => {
+    const alias = join(root, 'source-alias')
+    const outside = join(root, 'outside')
+    const outbound = join(folder, 'outbound')
+    const linkType = process.platform === 'win32' ? 'junction' : 'dir'
+    await mkdir(outside)
+    await symlink(folder, alias, linkType)
+    await symlink(outside, outbound, linkType)
+    try {
+      const clipName = 'clip_438100_20261201_001500'
+      await makeSession(clipName, 'fg_438100_20261201_001400', [
+        'init-stream0.m4s', 'chunk-stream0-00001.m4s',
+        'init-stream1.m4s', 'chunk-stream1-00001.m4s'
+      ])
+      expect(await steamClipsDirectory(alias, clipName)).toBe(await realpath(join(folder, clipName)))
+      expect(await steamClipsDirectory(alias, 'outbound')).toBeNull()
+      const { clips } = await scanClipFolders([{ path: alias, kind: 'clip', accountId: null, accountName: '自选' }])
+      expect(clips).toHaveLength(1)
+      expect(clips[0].folder.path).toBe(await realpath(folder))
+    } finally {
+      await unlink(outbound)
+      await unlink(alias)
+    }
   })
 
   it('重新检查来源，已移走的剪辑不可生成视频', async () => {

@@ -60,10 +60,17 @@ async function localDirectory(root: string, path: string): Promise<string | null
 }
 
 export async function steamClipsDirectory(root: string, ...segments: string[]): Promise<string | null> {
-  if (segments.length === 0) return localDirectory(root, root)
-  let current = root
+  let canonicalRoot: string
+  try {
+    canonicalRoot = await realpath(root)
+  } catch (error) {
+    if (missing(error)) return null
+    throw error
+  }
+  if (segments.length === 0) return localDirectory(canonicalRoot, canonicalRoot)
+  let current = canonicalRoot
   for (const segment of segments) {
-    const next = await localDirectory(root, join(current, segment))
+    const next = await localDirectory(canonicalRoot, join(current, segment))
     if (!next) return null
     current = next
   }
@@ -167,8 +174,10 @@ async function inspectSession(
 export async function scanClipFolders(folders: readonly ClipFolder[]): Promise<{ clips: SteamClip[]; unreadableFolders: number }> {
   const clips: SteamClip[] = []
   let unreadableFolders = 0
-  for (const folder of folders) {
+  for (const source of folders) {
     try {
+      // Windows 的 8.3 短路径与路径别名必须先展开，再和真实子目录做边界比较。
+      const folder = { ...source, path: await realpath(source.path) }
       const entries = await readdir(folder.path, { withFileTypes: true })
       for (const entry of entries) {
         const name = (folder.kind === 'clip' ? CLIP_DIR : BACKGROUND_DIR).exec(entry.name)
