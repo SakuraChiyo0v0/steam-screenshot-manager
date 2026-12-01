@@ -6,27 +6,13 @@ import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { promisify } from 'node:util'
 import { isInsideRoot } from '@core/library/asset-paths'
+import { missingMediaTools, verifyMediaTools, type MediaTools } from '@core/media/ffmpeg-tools'
 import { AppError } from '@shared/errors'
 import type { SteamMediaRange } from '@shared/steam-clip'
 import { readClipSession, selectClipTracks, type SteamClip } from './clips'
 
 const TEMP_FILES = ['video.fmp4', 'audio.fmp4', 'preview.mp4'] as const
 const runFile = promisify(execFile)
-
-async function checkFfmpeg(signal: AbortSignal): Promise<void> {
-  const options = { signal, windowsHide: true, timeout: 6000, maxBuffer: 256 * 1024 }
-  try {
-    const [{ stdout }] = await Promise.all([
-      runFile('ffmpeg', ['-hide_banner', '-encoders'], options),
-      runFile('ffprobe', ['-version'], options)
-    ])
-    if (!/^\s*V\S*\s+libx264\s/m.test(stdout)) throw new AppError('CLIP_FFMPEG_ENCODER_MISSING')
-  } catch (error) {
-    if (signal.aborted) throw new AppError('CLIP_CANCELLED')
-    if ((error as NodeJS.ErrnoException | null)?.code === 'ENOENT') throw new AppError('CLIP_FFMPEG_MISSING')
-    throw error instanceof AppError ? error : new AppError('CLIP_CONVERSION_FAILED')
-  }
-}
 
 async function* readTrack(
   directory: string,
@@ -46,6 +32,7 @@ async function* readTrack(
 }
 
 async function convert(
+  tools: MediaTools,
   folder: string,
   start: number,
   duration: number,
@@ -65,20 +52,20 @@ async function convert(
     '-movflags', '+faststart', join(folder, 'preview.mp4')
   ]
   return new Promise((resolve, reject) => {
-    const child = spawn('ffmpeg', args, { windowsHide: true, stdio: 'ignore', signal })
+    const child = spawn(tools.ffmpeg, args, { windowsHide: true, stdio: 'ignore', signal })
     let failure: NodeJS.ErrnoException | null = null
     child.on('error', error => { failure = error })
     child.on('close', code => {
       if (signal.aborted) reject(new AppError('CLIP_CANCELLED'))
-      else if (failure?.code === 'ENOENT') reject(new AppError('CLIP_FFMPEG_MISSING'))
+      else if (failure?.code === 'ENOENT') reject(missingMediaTools(tools.source))
       else if (failure || code !== 0) reject(new AppError('CLIP_CONVERSION_FAILED'))
       else resolve()
     })
   })
 }
 
-async function verifyInputStart(file: string, start: number, signal: AbortSignal): Promise<void> {
-  const { stdout } = await runFile('ffprobe', [
+async function verifyInputStart(ffprobe: string, file: string, start: number, signal: AbortSignal): Promise<void> {
+  const { stdout } = await runFile(ffprobe, [
     '-v', 'error', '-protocol_whitelist', 'file', '-f', 'mov',
     '-show_entries', 'stream=start_time', '-of', 'csv=p=0', file
   ], { signal, windowsHide: true, timeout: 15000, maxBuffer: 32 * 1024 })
@@ -89,8 +76,8 @@ async function verifyInputStart(file: string, start: number, signal: AbortSignal
   }
 }
 
-async function verifyClipVideo(file: string, duration: number, hasAudio: boolean, signal: AbortSignal): Promise<void> {
-  const { stdout } = await runFile('ffprobe', [
+async function verifyClipVideo(ffprobe: string, file: string, duration: number, hasAudio: boolean, signal: AbortSignal): Promise<void> {
+  const { stdout } = await runFile(ffprobe, [
     '-v', 'error', '-protocol_whitelist', 'file', '-f', 'mov',
     '-show_entries', 'stream=codec_type,codec_name,duration', '-of', 'json', file
   ], { signal, windowsHide: true, timeout: 15000, maxBuffer: 64 * 1024 })
@@ -120,12 +107,13 @@ export async function createClipPreview(
   clip: SteamClip,
   cacheRoot: string,
   signal: AbortSignal,
+  tools: MediaTools,
   range?: SteamMediaRange
 ): Promise<{ folder: string; file: string }> {
   const session = await readClipSession(clip).catch(() => { throw new AppError('CLIP_UNAVAILABLE') })
   const { start, duration, tracks } = selectClipTracks(session, range)
   signal.throwIfAborted()
-  await checkFfmpeg(signal)
+  await verifyMediaTools(tools, signal)
   await mkdir(cacheRoot, { recursive: true })
   const folder = await mkdtemp(join(cacheRoot, 'preview-'))
   try {
@@ -137,12 +125,12 @@ export async function createClipPreview(
       )
     }
     const trackFiles = TEMP_FILES.slice(0, tracks.length)
-    await Promise.all(trackFiles.map(name => verifyInputStart(join(folder, name), start, signal)))
+    await Promise.all(trackFiles.map(name => verifyInputStart(tools.ffprobe, join(folder, name), start, signal)))
     const hasAudio = tracks.length > 1
-    await convert(folder, start, duration, hasAudio, signal)
+    await convert(tools, folder, start, duration, hasAudio, signal)
     const file = join(folder, 'preview.mp4')
     if ((await stat(file)).size === 0) throw new AppError('CLIP_CONVERSION_FAILED')
-    await verifyClipVideo(file, duration, hasAudio, signal)
+    await verifyClipVideo(tools.ffprobe, file, duration, hasAudio, signal)
     for (const track of trackFiles) {
       await unlink(join(folder, track))
     }

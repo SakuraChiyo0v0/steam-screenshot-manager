@@ -35,9 +35,9 @@
 
 ## 状态与限制
 
-当前版本 **0.19.1**，变更见 [更新日志](CHANGELOG.md)。核心链路（发现 → 索引 → 一键双向同步 → 校验 → 写回 Steam）已实现，并有单元测试与真机验证。
+当前版本 **0.20.1**，变更见 [更新日志](CHANGELOG.md)。核心链路（发现 → 索引 → 一键双向同步 → 校验 → 写回 Steam）已实现，并有单元测试与真机验证。
 
-在左栏打开「Steam 录像」。已保存剪辑按 Steam 的原选段播放和导出。后台录像的起止时间从当前保留部分开始计算。若改过 Steam 的录制位置，可手动选择「Steam → 设置 → 游戏录像」中的目录。可读取的单会话录像可生成兼容 MP4，播放与导出需要本机 `PATH` 中有 `ffmpeg`（含 `libx264`）和 `ffprobe`。
+在左栏打开「Steam 录像」。已保存剪辑按 Steam 的原选段播放和导出。后台录像的起止时间从当前保留部分开始计算。若改过 Steam 的录制位置，可手动选择「Steam → 设置 → 游戏录像」中的目录。可读取的单会话录像可生成兼容 MP4，Windows 安装版和便携版已带上播放与导出所用的 FFmpeg。组件的许可证、来源和构建配置位于安装资源目录 `resources/ffmpeg`。
 
 已知限制：
 
@@ -54,12 +54,15 @@
 |---|---|---|
 | `pnpm install` | 安装依赖 | 依赖的构建脚本在 `pnpm-workspace.yaml` 里逐项声明放行与否 |
 | `pnpm dev` | 开发运行 | 渲染层热更新 |
+| `pnpm prepare:ffmpeg` | 校验本地媒体工具 | Windows 打包时自动执行 |
 | `pnpm typecheck` | 类型检查 | 主进程/预加载与渲染层两份配置分别检查 |
 | `pnpm test` | 单元测试 | Vitest；覆盖迁移、事务、路径校验、设备 ID、IPC 契约、同步与恢复、远端目录解析 |
 | `pnpm build` | 构建 | 产物在 `out/`（主进程与预加载为 CommonJS） |
 | `pnpm self-check` | 构建后自检 | 在真实 Electron 运行时里写库读回并探测渲染层边界，报告写入用户数据目录的 `self-check.json` |
 | `pnpm package` | 打包 | Windows 安装包与便携版输出到 `release/` |
 | `pnpm package:dir` | 免安装打包 | 只产出 `release/win-unpacked/`，用于快速验证 |
+
+Windows 打包需要 `build/ffmpeg/` 下的媒体工具。发布工作流会自动从固定源码构建，开发者也可以从该工作流的 `ffmpeg-windows-x64` 产物解压到 `build/`。如需本地构建，在带 MinGW-w64 x64、NASM、pkg-config、make 和 curl 的 Linux 或 WSL 环境运行 `bash scripts/build-ffmpeg-windows.sh build`。开发运行也支持使用系统中的 FFmpeg。
 
 运行时事实：
 
@@ -94,4 +97,4 @@ openspec/      变更提案与能力规格
 
 ## 许可证
 
-本项目以 **MIT 许可证**发布，详见 [LICENSE](LICENSE)。
+本项目以 **MIT 许可证**发布，详见 [LICENSE](LICENSE)。随 Windows 包分发的 FFmpeg 和 x264 使用各自的 GPL 许可证，构建脚本和对应源码可在每版的 `ffmpeg-windows-x64-source.tar.gz` 附件获取。详见 [GitHub Releases](https://github.com/SakuraChiyo0v0/steam-screenshot-manager/releases)。

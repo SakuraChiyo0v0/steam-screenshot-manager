@@ -9,8 +9,7 @@
 #   2) 省掉一次解压，打包更快，也不依赖网络。
 # 前置条件：必须先执行 pnpm install（它会解压出 node_modules/electron/dist）。
 #
-# 应用运行时依赖为 0（SQLite 使用 Electron 内置的 node:sqlite），
-# 因此产物只需要 out/ 构建结果与 package.json。
+# SQLite 由 Electron 自带。打包钩子校验预构建的 FFmpeg，并将它作为独立资源分发。
 
 appId: com.sakurachiyo.steam-screenshot-manager
 productName: Steam截图管理器
@@ -24,10 +23,22 @@ files:
   - out/**/*
   - package.json
 
+beforePack: ./scripts/prepare-ffmpeg.mjs
+
 # 托盘图标不进 asar：运行时用 process.resourcesPath 读取
 extraResources:
   - from: resources/tray.png
     to: tray.png
+  - from: build/ffmpeg
+    to: ffmpeg
+    filter:
+      - ffmpeg.exe
+      - ffprobe.exe
+      - LICENSE-FFmpeg.txt
+      - LICENSE-x264.txt
+      - SHA256SUMS
+  - from: resources/ffmpeg-sources.txt
+    to: ffmpeg/SOURCES.txt
 
 asar: true
 
@@ -36,8 +47,10 @@ electronDist: node_modules/electron/dist
 win:
   icon: resources/icon.png
   target:
-    - nsis
-    - portable
+    - target: nsis
+      arch: [x64]
+    - target: portable
+      arch: [x64]
 
 nsis:
   # 两个目标都产出 .exe，必须用不同文件名，否则会互相覆盖。
@@ -56,7 +69,7 @@ portable:
 
 # 自动更新的来源：GitHub Releases（仓库公开，客户端不用 token）。
 # 打包时写进 resources/app-update.yml；发布由 .github/workflows/release.yml 推 v* 标签触发。
-# 本机 pnpm package 只出包、不上传（electron-builder 只在 CI 的 tag 构建里 --publish）。
+# CI 验证安装包、便携版、更新清单与源码附件后统一发布。
 publish:
   provider: github
   owner: SakuraChiyo0v0

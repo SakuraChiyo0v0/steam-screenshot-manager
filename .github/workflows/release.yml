@@ -1,29 +1,51 @@
-# 发布：推 v* 标签 → 在 Windows 上打安装包 → 发到 GitHub Release。
-#
-#   1. 改 package.json 的 version，在 CHANGELOG.md 顶上写这个版本的一节
-#   2. 提交、push 到 main
-#   3. git tag v<版本> && git push origin v<版本>
-#
-# 产物：steam-screenshot-manager-<版本>-x64-setup.exe（安装版）、-portable.exe（便携版）、
-# .blockmap、latest.yml。已装的客户端靠 latest.yml 发现新版本（自动更新），靠 .blockmap 做差量下载。
-# Release 正文是 CHANGELOG 里这个版本那一节。
-#
-# 标签与 package.json 版本对不上、CHANGELOG 没写这一节：直接失败，不发。
+# 推 release/* 分支时验证打包。推 v* 标签时，验证通过后发布同版本的安装包和源码附件。
 name: release
 
 on:
   push:
+    branches: ["release/**"]
     tags: ["v*"]
 
 permissions:
-  contents: write # 创建 Release、上传产物
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
+  ffmpeg:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Windows cross-compiler
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-mingw-w64-x86-64-posix nasm pkgconf
+          sudo update-alternatives --set x86_64-w64-mingw32-gcc /usr/bin/x86_64-w64-mingw32-gcc-posix
+
+      - name: Build FFmpeg and collect its sources
+        run: bash scripts/build-ffmpeg-windows.sh build
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ffmpeg-windows-x64
+          path: |
+            build/ffmpeg/
+            build/ffmpeg-windows-x64-source.tar.gz
+          if-no-files-found: error
+
   windows:
+    needs: ffmpeg
     runs-on: windows-latest
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: ffmpeg-windows-x64
+          path: build
 
       - name: Set up pnpm
         uses: pnpm/action-setup@v4
@@ -36,36 +58,101 @@ jobs:
           node-version: 24
           cache: pnpm
 
-      # pnpm 装完 electron 的二进制不一定在（package.json 里没有 postinstall，
-      # pnpm 默认也不执行依赖的构建脚本）。electron-builder.yml 用的是本地 electronDist，
-      # 所以这里显式跑一次 electron 的 install.js 把 dist/ 补上。
+      # electron-builder.yml 使用已解压的 Electron，必须显式准备 dist/。
       - name: Install
         run: |
           pnpm install --frozen-lockfile
           node node_modules/electron/install.js
           if (!(Test-Path node_modules/electron/dist/electron.exe)) { throw "electron 二进制没装上" }
 
-      - name: Check tag & release notes
-        run: node scripts/release-notes.mjs --tag "${{ github.ref_name }}"
+      - name: Check tag and release notes
+        if: github.ref_type == 'tag'
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: node scripts/release-notes.mjs --tag $env:RELEASE_TAG
 
-      # 与本机 pnpm typecheck / test 相同；冒烟要真开窗口，CI 上不跑
-      - name: Typecheck & test
+      - name: Typecheck and test
         run: |
           pnpm typecheck
           pnpm test
 
-      # 先建好 Release 再让 electron-builder 往里传。不先建的话，它并发上传 .exe 与 .blockmap 时
-      # 两边都发现「Release 不存在」各建一个（kura 仓库 v0.5.0 实测出过两个同名 Release）
-      - name: Create release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          $tag = "${{ github.ref_name }}"
-          gh release create $tag --title $tag.TrimStart('v') --notes-file release/release-notes.md --verify-tag
+      - name: Build Windows packages
+        run: pnpm dist
 
-      - name: Build & publish
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Verify bundled media tools without system FFmpeg
         run: |
-          pnpm build
-          npx electron-builder --win --publish always
+          $env:Path = "$env:SystemRoot\System32;$env:SystemRoot"
+          foreach ($tool in 'ffmpeg', 'ffprobe') {
+            if (Get-Command $tool -ErrorAction SilentlyContinue) { throw "系统工具已存在：$tool" }
+          }
+          $electron = (Get-ChildItem release/win-unpacked -Filter '*.exe' | Select-Object -First 1).FullName
+          $result = & $electron --check-media-tools
+          if ($LASTEXITCODE -ne 0) { throw "媒体工具自检失败" }
+          $check = $result | ConvertFrom-Json
+          if (!$check.packaged -or $check.source -ne 'bundled') { throw "未使用随包媒体工具" }
+          $result
+
+      - name: Verify release files
+        run: |
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $base = "steam-screenshot-manager-$version-x64"
+          $installer = "release/$base-setup.exe"
+          $latest = Get-Content release/latest.yml -Raw
+          if ($latest -notmatch "(?m)^version: $([regex]::Escape($version))`r?$" -or
+              $latest -notmatch "(?m)^path: $([regex]::Escape("$base-setup.exe"))`r?$") {
+            throw "自动更新清单的版本或安装包路径错误"
+          }
+          $digest = [Convert]::ToBase64String([Convert]::FromHexString((Get-FileHash $installer -Algorithm SHA512).Hash))
+          if ($latest -notmatch "(?m)^sha512: $([regex]::Escape($digest))`r?$") { throw "安装包哈希不符" }
+          foreach ($path in "$installer.blockmap", "release/$base-portable.exe", 'build/ffmpeg-windows-x64-source.tar.gz') {
+            if (!(Test-Path -LiteralPath $path) -or (Get-Item -LiteralPath $path).Length -eq 0) {
+              throw "缺少发布文件：$path"
+            }
+          }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-release
+          path: |
+            release/*.exe
+            release/*.exe.blockmap
+            release/latest.yml
+            release/release-notes.md
+          if-no-files-found: error
+
+  publish:
+    if: github.ref_type == 'tag'
+    needs: windows
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-release
+          path: release
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: ffmpeg-windows-x64
+          path: build
+
+      - name: Publish verified release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if draft=$(gh release view "$RELEASE_TAG" --json isDraft --jq .isDraft); then
+            if [[ "$draft" != true ]]; then
+              echo "Release 已公开：$RELEASE_TAG"
+              exit 1
+            fi
+          else
+            gh release create "$RELEASE_TAG" --draft --verify-tag \
+              --title "${RELEASE_TAG#v}" --notes-file release/release-notes.md
+          fi
+          gh release upload "$RELEASE_TAG" --clobber \
+            release/*.exe release/*.exe.blockmap release/latest.yml build/ffmpeg-windows-x64-source.tar.gz
+          gh release edit "$RELEASE_TAG" --draft=false --latest

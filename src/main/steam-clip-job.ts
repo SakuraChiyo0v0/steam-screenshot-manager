@@ -14,6 +14,7 @@ import { createClipPreview, discardClipPreview } from '@core/steam/clip-video'
 import { AppError } from '@shared/errors'
 import { mediaRange, STEAM_CLIP_ID, steamClipUrl, type SteamClipCatalog, type SteamMediaKind, type SteamMediaRange } from '@shared/steam-clip'
 import { getAppContext } from './app-context'
+import { appMediaTools } from './media-tools'
 import { resolveProtectedRoots } from './paths'
 
 let catalog = new Map<string, SteamClip>()
@@ -175,6 +176,7 @@ export async function prepareSteamClip(payload: unknown): Promise<{ videoUrl: st
   if (active || exporting) throw new AppError('JOB_RUNNING')
   if (clip.state !== 'ready') throw new AppError('CLIP_UNAVAILABLE')
   const range = readRange(payload, clip)
+  const tools = appMediaTools()
   const controller = new AbortController()
   active = controller
   try {
@@ -184,7 +186,7 @@ export async function prepareSteamClip(payload: unknown): Promise<{ videoUrl: st
     }
     const root = join(app.getPath('userData'), 'steam-clip-previews')
     await prepareCache(root)
-    const result = await createClipPreview(clip, root, controller.signal, range)
+    const result = await createClipPreview(clip, root, controller.signal, tools, range)
     if (controller.signal.aborted) {
       await discardClipPreview(result.folder)
       throw new AppError('CLIP_CANCELLED')

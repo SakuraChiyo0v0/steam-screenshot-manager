@@ -17,6 +17,7 @@ import { registerAssetProtocol, registerAssetScheme } from './asset-protocol'
 import { disposeAppContext, getAppContext, initAppContext, type AppContext } from './app-context'
 import { registerIpcHandlers } from './ipc'
 import { disposeSteamClips } from './steam-clip-job'
+import { runMediaToolsCheck } from './media-tools'
 import { readVerifyScanTarget, runVerifyScan } from './verify-scan'
 import { readVerifyArchiveTarget, runVerifyArchive } from './verify-archive'
 import { readVerifyUploadTarget, runVerifyUpload } from './verify-upload'
@@ -31,6 +32,7 @@ import { updateSource } from '@shared/update'
 import { IPC_EVENTS } from '@shared/ipc'
 
 const SELF_CHECK_FLAG = '--self-check'
+const MEDIA_TOOLS_CHECK_FLAG = '--check-media-tools'
 /** 只做一次更新检查并打印结果（工具模式，不建窗口）：用来在真机上确认更新链路是否通 */
 const CHECK_UPDATE_FLAG = '--check-update'
 const SELF_CHECK_TIMEOUT_MS = 30_000
@@ -274,6 +276,7 @@ const isToolMode =
   readVerifyRestoreTarget(process.argv) !== null ||
   readBuildPreviewsTarget(process.argv) !== null ||
   process.argv.includes(SELF_CHECK_FLAG) ||
+  process.argv.includes(MEDIA_TOOLS_CHECK_FLAG) ||
   process.argv.includes(CHECK_UPDATE_FLAG)
 
 // 工具模式（自检 / 扫描验证）不参与单实例锁：它们不创建窗口，
@@ -288,6 +291,10 @@ if (!hasSingleInstanceLock) {
   })
 
   app.whenReady().then(async () => {
+    if (process.argv.includes(MEDIA_TOOLS_CHECK_FLAG)) {
+      await runMediaToolsCheck()
+      return
+    }
     // 真机扫描验证入口（工具模式，不创建窗口）
     const verifyTarget = readVerifyScanTarget(process.argv)
     if (verifyTarget) {

@@ -1,0 +1,15 @@
+FFmpeg and ffprobe for Windows x64 use FFmpeg 8.1.2 and x264 revision
+b35605ace3ddf7c1a5d67a2eb553f034aef41d55. The executables are distributed
+under GNU GPL version 3 or later. See LICENSE-FFmpeg.txt and LICENSE-x264.txt.
+
+The application invokes the tools as separate executables.
+
+The ffmpeg-windows-x64-source.tar.gz asset on this application's release page
+contains the full source archives and the build script used for these tools.
+https://github.com/SakuraChiyo0v0/steam-screenshot-manager/releases
+
+Upstream sources:
+https://ffmpeg.org/releases/ffmpeg-8.1.2.tar.xz
+https://code.videolan.org/videolan/x264/-/tree/b35605ace3ddf7c1a5d67a2eb553f034aef41d55
+
+To view the FFmpeg configure options, run ffmpeg.exe -buildconf.
