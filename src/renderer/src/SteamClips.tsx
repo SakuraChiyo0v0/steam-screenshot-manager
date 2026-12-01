@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
 import { ArrowClockwiseIcon, DownloadSimpleIcon, FilmStripIcon, FolderOpenIcon, PlayIcon, XIcon } from '@phosphor-icons/react'
-import { formatMediaTime, mediaRange, parseMediaTime, type SteamClipCatalog, type SteamClipSummary, type SteamMediaKind } from '@shared/steam-clip'
+import { formatMediaTime, mediaRange, parseMediaTime, type SteamClipCatalog, type SteamClipPlayback, type SteamClipSummary, type SteamFragmentStream, type SteamMediaKind } from '@shared/steam-clip'
 import { call } from './api'
 import { Modal } from './Modal'
+import { streamStart, streamSteamVideo } from './steam-fragment-player'
 import { formatCapturedAt } from './view-model'
 import './steam-recording.css'
 
@@ -33,13 +34,56 @@ function ClipCover({ clip }: { clip: SteamClipSummary }) {
   )
 }
 
+function FragmentPlayer({ clip, revision, stream, initialTime, onFallback }: {
+  clip: SteamClipSummary
+  revision: string
+  stream: SteamFragmentStream
+  initialTime: number
+  onFallback: (position: number) => void
+}) {
+  const video = useRef<HTMLVideoElement>(null)
+  const [position, setPosition] = useState(initialTime)
+  const fallback = useEffectEvent(onFallback)
+  const start = streamStart(stream)
+
+  useEffect(() => {
+    const element = video.current
+    if (element) return streamSteamVideo(element, clip.id, revision, stream, () => fallback(Math.max(0, element.currentTime - start)), initialTime)
+  }, [clip.id, revision, stream, start, initialTime])
+
+  return (
+    <>
+      <video ref={video} className="clip-fragment-video" controls playsInline poster={clip.coverUrl ?? undefined}
+        aria-label="Steam 视频播放器" onTimeUpdate={event =>
+          setPosition(Math.max(0, Math.min(stream.duration, event.currentTarget.currentTime - start)))
+        } />
+      <label className="clip-progress">
+        <span>{formatMediaTime(position)}</span>
+        <input type="range" min={0} max={stream.duration} step={0.01} value={position}
+          aria-label="播放进度" aria-valuetext={formatMediaTime(position, true)}
+          onChange={event => {
+            if (video.current && video.current.readyState > 0) {
+              const time = Number(event.currentTarget.value)
+              setPosition(time)
+              video.current.currentTime = start + time
+            }
+          }} />
+        <span>{formatMediaTime(stream.duration)}</span>
+      </label>
+    </>
+  )
+}
+
 function ClipPlayer({ clip, onClose }: { clip: SteamClipSummary; onClose: () => void }) {
   const background = clip.kind === 'background'
   const duration = clip.durationSeconds ?? 0
   const limit = Math.floor(duration * 1000 + 0.000001) / 1000
   const [start, setStart] = useState('0:00')
   const [end, setEnd] = useState(() => formatMediaTime(Math.min(30, limit), true))
-  const [prepared, setPrepared] = useState<{ videoUrl: string; revision: string } | null>(null)
+  const [prepared, setPrepared] = useState<SteamClipPlayback | null>(null)
+  const [initialTime, setInitialTime] = useState(0)
+  const [showExport, setShowExport] = useState(false)
+  const opened = useRef(false)
   const [preparing, setPreparing] = useState(false)
   const [exporting, setExporting] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -49,17 +93,17 @@ function ClipPlayer({ clip, onClose }: { clip: SteamClipSummary; onClose: () => 
   const changeRange = (edge: 'start' | 'end', value: string) => {
     if (edge === 'start') setStart(value)
     else setEnd(value)
-    setPrepared(null)
     setExported(null)
     setError(null)
   }
 
-  const prepare = async () => {
-    if (background && !range) return
+  const prepare = async (compatible = false, position = 0) => {
+    if (compatible) setPrepared(null)
     setPreparing(true)
     setError(null)
     try {
-      const result = await call(api => api.prepareSteamClip({ id: clip.id, range: background ? range ?? undefined : undefined }))
+      const result = await call(api => api.prepareSteamClip({ id: clip.id, compatible }))
+      setInitialTime(position)
       setPrepared(result)
     } catch (error) {
       setError(message(error))
@@ -68,13 +112,21 @@ function ClipPlayer({ clip, onClose }: { clip: SteamClipSummary; onClose: () => 
     }
   }
 
+  const openRecording = useEffectEvent(() => void prepare())
+  useEffect(() => {
+    if (background && !opened.current) {
+      opened.current = true
+      openRecording()
+    }
+  }, [background])
+
   const save = async () => {
-    if (!prepared) return
+    if (!prepared || (background && !range)) return
     setExporting(true)
     setError(null)
     setExported(null)
     try {
-      const result = await call(api => api.exportSteamClip({ id: clip.id, revision: prepared.revision }))
+      const result = await call(api => api.exportSteamClip({ id: clip.id, revision: prepared.revision, range: background ? range ?? undefined : undefined }))
       if (result) setExported(result.fileName)
     } catch (error) {
       setError(message(error))
@@ -95,16 +147,24 @@ function ClipPlayer({ clip, onClose }: { clip: SteamClipSummary; onClose: () => 
           </div>
           <button aria-label="关闭播放器" onClick={onClose} disabled={preparing || exporting}><XIcon size={18} /></button>
         </header>
-        {prepared
+        {prepared?.stream
+          ? <FragmentPlayer key={prepared.revision} clip={clip} revision={prepared.revision} stream={prepared.stream}
+              initialTime={initialTime} onFallback={position => {
+                if (prepared.stream.compatible) {
+                  setPrepared(null)
+                  setError('无法读取或转换这段录像。请确认录像分片仍可访问。')
+                } else void prepare(true, position)
+              }} />
+          : prepared
           ? <video controls autoPlay playsInline src={prepared.videoUrl} poster={clip.coverUrl ?? undefined}
               onError={() => setError('播放器无法打开这份视频。')} aria-label="Steam 视频播放器" />
           : <ClipCover clip={clip} />}
-        {background && (
+        {background && showExport && (
           <div className="clip-range">
             <div className="clip-filters">
-              <label>开始时间 <input value={start} onChange={event => changeRange('start', event.target.value)}
+              <label>导出起点 <input value={start} onChange={event => changeRange('start', event.target.value)}
                 disabled={preparing || exporting} inputMode="text" spellCheck={false} /></label>
-              <label>结束时间 <input value={end} onChange={event => changeRange('end', event.target.value)}
+              <label>导出终点 <input value={end} onChange={event => changeRange('end', event.target.value)}
                 disabled={preparing || exporting} inputMode="text" spellCheck={false} /></label>
             </div>
             <p className="panel-note">
@@ -115,15 +175,20 @@ function ClipPlayer({ clip, onClose }: { clip: SteamClipSummary; onClose: () => 
             </p>
           </div>
         )}
-        {preparing && <p role="status">正在准备所选视频。较长的片段需要一些时间。</p>}
+        {preparing && <p role="status">正在准备预览…</p>}
         {error && <p role="alert">{error}</p>}
         {exported && <p role="status">已导出 {exported}</p>}
         <div className="clip-actions">
-          {!prepared && !preparing && <button className="primary" onClick={() => void prepare()} disabled={background && !range}>
-            <PlayIcon size={18} /> {background ? '预览选段' : '准备播放'}
+          {!prepared && !preparing && <button className="primary" onClick={() => void prepare()}>
+            <PlayIcon size={18} /> 播放
           </button>}
           {preparing && <button onClick={() => void call(api => api.cancelSteamClip()).catch(error => setError(message(error)))}>取消准备</button>}
-          {prepared && <button className="primary" onClick={() => void save()} disabled={exporting}>
+          {prepared && background && !showExport && <button className="primary" onClick={() => setShowExport(true)}>
+            <DownloadSimpleIcon size={18} /> 选段导出
+          </button>}
+          {prepared && background && showExport && <button onClick={() => setShowExport(false)} disabled={exporting}>收起选段</button>}
+          {prepared && (!background || showExport) && <button className="primary" onClick={() => void save()}
+            disabled={exporting || (background && !range)}>
             <DownloadSimpleIcon size={18} /> {exporting ? '正在导出…' : '导出 MP4'}
           </button>}
         </div>

@@ -1,18 +1,18 @@
 import { execFile, spawn } from 'node:child_process'
 import { createReadStream, createWriteStream } from 'node:fs'
-import { lstat, mkdir, mkdtemp, realpath, rmdir, stat, unlink } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rmdir, stat, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { promisify } from 'node:util'
-import { isInsideRoot } from '@core/library/asset-paths'
 import { missingMediaTools, verifyMediaTools, type MediaTools } from '@core/media/ffmpeg-tools'
 import { AppError } from '@shared/errors'
 import type { SteamMediaRange } from '@shared/steam-clip'
-import { readClipSession, selectClipTracks, type SteamClip } from './clips'
+import { clipFragmentPath, readClipSession, selectClipTracks, selectClipWindow, type ClipSession, type SteamClip } from './clips'
 
 const TEMP_FILES = ['video.fmp4', 'audio.fmp4', 'preview.mp4'] as const
 const runFile = promisify(execFile)
+type ClipMp4Format = 'export' | 'preview' | 'fragment'
 
 async function* readTrack(
   directory: string,
@@ -21,11 +21,7 @@ async function* readTrack(
 ): AsyncGenerator<Buffer> {
   for (const name of files) {
     signal.throwIfAborted()
-    const path = join(directory, name)
-    const info = await lstat(path)
-    if (!isInsideRoot(directory, await realpath(path)) || !info.isFile() || info.size === 0) {
-      throw new AppError('CLIP_UNAVAILABLE')
-    }
+    const path = await clipFragmentPath(directory, name)
     const stream = createReadStream(path, { signal })
     for await (const chunk of stream) yield chunk as Buffer
   }
@@ -37,19 +33,29 @@ async function convert(
   start: number,
   duration: number,
   hasAudio: boolean,
-  signal: AbortSignal
+  signal: AbortSignal,
+  format: ClipMp4Format
 ): Promise<void> {
+  const compatiblePreview = format !== 'export'
   const input = (name: string) => [
     '-protocol_whitelist', 'file', '-f', 'mov',
     '-seek_timestamp', '1', '-ss', start.toFixed(6), '-i', join(folder, name)
   ]
+  const scale = compatiblePreview
+    ? "scale=w='min(1280,iw)':h='min(720,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2"
+    : 'scale=trunc(iw/2)*2:trunc(ih/2)*2'
   const args = [
     '-hide_banner', '-loglevel', 'error', '-nostdin', '-n', '-xerror',
     ...input('video.fmp4'), ...(hasAudio ? input('audio.fmp4') : []),
     '-map', '0:v:0', ...(hasAudio ? ['-map', '1:a:0', '-c:a', 'aac', '-shortest'] : []),
-    '-t', duration.toFixed(6), '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20',
-    '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2', '-pix_fmt', 'yuv420p',
-    '-movflags', '+faststart', join(folder, 'preview.mp4')
+    '-t', duration.toFixed(6), '-c:v', 'libx264', '-preset', compatiblePreview ? 'ultrafast' : 'veryfast',
+    '-crf', compatiblePreview ? '23' : '20', '-vf', scale, '-pix_fmt', 'yuv420p',
+    ...(format === 'fragment' ? [
+      '-r', '30', '-profile:v', 'baseline', '-level:v', '3.1',
+      '-maxrate', '8M', '-bufsize', '16M',
+      '-movflags', '+empty_moov+frag_keyframe+default_base_moof'
+    ] : ['-movflags', '+faststart']),
+    join(folder, 'preview.mp4')
   ]
   return new Promise((resolve, reject) => {
     const child = spawn(tools.ffmpeg, args, { windowsHide: true, stdio: 'ignore', signal })
@@ -96,24 +102,51 @@ async function verifyClipVideo(ffprobe: string, file: string, duration: number, 
   }
 }
 
-export async function discardClipPreview(folder: string): Promise<void> {
+export async function discardClipMp4(folder: string): Promise<void> {
   for (const name of TEMP_FILES) {
     await unlink(join(folder, name)).catch(() => undefined)
   }
   await rmdir(folder).catch(() => undefined)
 }
 
-export async function createClipPreview(
+export async function createClipMp4(
   clip: SteamClip,
   cacheRoot: string,
   signal: AbortSignal,
   tools: MediaTools,
-  range?: SteamMediaRange
+  range?: SteamMediaRange,
+  compatiblePreview = false
 ): Promise<{ folder: string; file: string }> {
   const session = await readClipSession(clip).catch(() => { throw new AppError('CLIP_UNAVAILABLE') })
-  const { start, duration, tracks } = selectClipTracks(session, range)
-  signal.throwIfAborted()
   await verifyMediaTools(tools, signal)
+  return createMp4(session, selectClipTracks(session, range), cacheRoot, signal, tools, compatiblePreview ? 'preview' : 'export')
+}
+
+export async function createCompatibleClipFragment(
+  session: ClipSession,
+  cacheRoot: string,
+  signal: AbortSignal,
+  tools: MediaTools,
+  start: number,
+  end: number
+): Promise<Uint8Array<ArrayBuffer>> {
+  const output = await createMp4(session, selectClipWindow(session, start, end), cacheRoot, signal, tools, 'fragment')
+  try {
+    return Uint8Array.from(await readFile(output.file, { signal }))
+  } finally {
+    await discardClipMp4(output.folder)
+  }
+}
+
+async function createMp4(
+  session: ClipSession,
+  { start, duration, tracks }: ReturnType<typeof selectClipTracks>,
+  cacheRoot: string,
+  signal: AbortSignal,
+  tools: MediaTools,
+  format: ClipMp4Format
+): Promise<{ folder: string; file: string }> {
+  signal.throwIfAborted()
   await mkdir(cacheRoot, { recursive: true })
   const folder = await mkdtemp(join(cacheRoot, 'preview-'))
   try {
@@ -127,16 +160,16 @@ export async function createClipPreview(
     const trackFiles = TEMP_FILES.slice(0, tracks.length)
     await Promise.all(trackFiles.map(name => verifyInputStart(tools.ffprobe, join(folder, name), start, signal)))
     const hasAudio = tracks.length > 1
-    await convert(tools, folder, start, duration, hasAudio, signal)
+    await convert(tools, folder, start, duration, hasAudio, signal, format)
     const file = join(folder, 'preview.mp4')
     if ((await stat(file)).size === 0) throw new AppError('CLIP_CONVERSION_FAILED')
-    await verifyClipVideo(tools.ffprobe, file, duration, hasAudio, signal)
+    if (format !== 'fragment') await verifyClipVideo(tools.ffprobe, file, duration, hasAudio, signal)
     for (const track of trackFiles) {
       await unlink(join(folder, track))
     }
     return { folder, file }
   } catch (error) {
-    await discardClipPreview(folder)
+    await discardClipMp4(folder)
     if (signal.aborted) throw new AppError('CLIP_CANCELLED')
     if ((error as NodeJS.ErrnoException | null)?.code === 'ENOSPC') throw new AppError('LIB_DISK_FULL')
     throw error instanceof AppError ? error : new AppError('CLIP_CONVERSION_FAILED')

@@ -2,7 +2,7 @@ import { mkdtemp, mkdir, realpath, rm, symlink, unlink, writeFile } from 'node:f
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { readClipSession, scanClipFolders, selectClipTracks, steamClipsDirectory } from '@core/steam/clips'
+import { clipFragmentStream, readClipSession, scanClipFolders, selectClipTracks, steamClipsDirectory } from '@core/steam/clips'
 import { formatMediaTime, mediaRange, parseMediaTime } from '@shared/steam-clip'
 
 const MPD = '<MPD type="static" mediaPresentationDuration="PT1M2.5S"><Period start="PT28M10.517S"><AdaptationSet contentType="audio"></AdaptationSet></Period></MPD>'
@@ -109,8 +109,8 @@ describe('Steam 后台录像的保留区间', () => {
     const session = join(video, 'bg_250820_20261201_001500_0')
     await mkdir(session, { recursive: true })
     const manifest = `<MPD type="${type}" mediaPresentationDuration="PT12S"><Period start="${start}">
-      <AdaptationSet contentType="video">${BACKGROUND_TEMPLATE}</AdaptationSet>
-      <AdaptationSet contentType="audio">${BACKGROUND_TEMPLATE}</AdaptationSet></Period></MPD>`
+      <AdaptationSet contentType="video"><Representation id="0" mimeType="video/mp4" codecs="hev1.2.4.L123.B0">${BACKGROUND_TEMPLATE}</Representation></AdaptationSet>
+      <AdaptationSet contentType="audio"><Representation id="1" mimeType="audio/mp4" codecs="mp4a.40.2">${BACKGROUND_TEMPLATE}</Representation></AdaptationSet></Period></MPD>`
     await writeFile(join(session, 'session.mpd'), manifest)
     for (const track of [0, 1]) {
       await writeFile(join(session, `init-stream${track}.m4s`), 'init')
@@ -130,6 +130,10 @@ describe('Steam 后台录像的保留区间', () => {
     expect(result.tracks[0]).toEqual([
       'init-stream0.m4s', 'chunk-stream0-00244.m4s', 'chunk-stream0-00245.m4s', 'chunk-stream0-00246.m4s'
     ])
+    expect(clipFragmentStream(session, result, true)).toEqual({
+      start: 733, duration: 2, firstSegmentStart: 729, segmentSeconds: 3, segmentCount: 3,
+      mimeTypes: ['video/mp4; codecs="hev1.2.4.L123.B0"', 'audio/mp4; codecs="mp4a.40.2"']
+    })
     expect(() => selectClipTracks(session, { startSeconds: 7, endSeconds: 12.1 })).toThrow()
     expect(() => selectClipTracks(session, { startSeconds: 8, endSeconds: 7 })).toThrow()
   })

@@ -17,7 +17,7 @@ import { readSettings } from '@core/settings/settings-store'
 import { getAppContext } from './app-context'
 import { notePreviewRequest, requestPreview } from './preview-queue'
 import { materializeAsset } from './asset-materialize'
-import { resolveClipMedia } from './steam-clip-job'
+import { resolveClipFragment, resolveClipMedia } from './steam-clip-job'
 import { clipVideoResponse } from './clip-media'
 
 export const ASSET_SCHEME = 'ssm-asset'
@@ -57,7 +57,7 @@ export function registerAssetScheme(): void {
   protocol.registerSchemesAsPrivileged([
     {
       scheme: ASSET_SCHEME,
-      privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true }
+      privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true }
     }
   ])
 }
@@ -67,6 +67,18 @@ export function registerAssetProtocol(userDataRoot: string): void {
   protocol.handle(ASSET_SCHEME, async (request) => {
     try {
       const url = new URL(request.url)
+      if (url.hostname === 'clip-fragment') {
+        if (request.method !== 'GET') return new Response(null, { status: 405, headers: { Allow: 'GET' } })
+        const match = /^\/([a-f0-9]{64})\/([01])\/(0|[1-9]\d{0,8})$/.exec(url.pathname)
+        const file = match && await resolveClipFragment(match[1], url.searchParams.get('v'), Number(match[2]), Number(match[3]), request.signal)
+        if (!file) return new Response(null, { status: 404 })
+        const response = typeof file === 'string'
+          ? await clipVideoResponse(file, request).catch(() => new Response(null, { status: 404 }))
+          : new Response(file, { headers: { 'Content-Type': 'video/mp4' } })
+        response.headers.set('Access-Control-Allow-Origin', '*')
+        response.headers.set('Cache-Control', 'no-store')
+        return response
+      }
       if (url.hostname === 'clip-cover' || url.hostname === 'clip-video') {
         try {
           const video = url.hostname === 'clip-video'

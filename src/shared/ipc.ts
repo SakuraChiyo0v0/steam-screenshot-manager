@@ -6,7 +6,7 @@
  */
 
 import type { Err, Ok } from './errors'
-import type { SteamClipCatalog, SteamMediaRange } from './steam-clip'
+import type { SteamClipCatalog, SteamClipPlayback, SteamMediaRange } from './steam-clip'
 import type { SteamScreenshotPreview, SteamScreenshotResult, SteamScreenshotState, SteamScreenshotTarget } from './steam-screenshot'
 import type {
   AccountSummaryDto,
@@ -403,9 +403,9 @@ export interface RendererApi {
   listSteamClips(): Promise<IpcResult<SteamClipCatalog>>
   pickSteamClipsFolder(): Promise<IpcResult<SteamClipCatalog | null>>
   clearSteamClipsFolder(): Promise<IpcResult<SteamClipCatalog>>
-  prepareSteamClip(input: { id: string; range?: SteamMediaRange }): Promise<IpcResult<{ videoUrl: string; revision: string }>>
+  prepareSteamClip(input: { id: string; compatible?: boolean }): Promise<IpcResult<SteamClipPlayback>>
   cancelSteamClip(): Promise<IpcResult<null>>
-  exportSteamClip(input: { id: string; revision: string }): Promise<IpcResult<{ fileName: string } | null>>
+  exportSteamClip(input: { id: string; revision: string; range?: SteamMediaRange }): Promise<IpcResult<{ fileName: string } | null>>
   getSteamScreenshotTargets(): Promise<IpcResult<SteamScreenshotTarget[]>>
   previewSteamScreenshots(input: { targetId: string; accountId: string; gameKeys: string[] }): Promise<IpcResult<SteamScreenshotPreview>>
   restoreSteamScreenshots(input: { planId: string }): Promise<IpcResult<SteamScreenshotResult>>

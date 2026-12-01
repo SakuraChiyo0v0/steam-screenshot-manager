@@ -26,6 +26,27 @@ export interface SteamClipCatalog {
   readonly unreadableFolders: number
 }
 
+export interface SteamFragmentStream {
+  readonly start: number
+  readonly duration: number
+  readonly firstSegmentStart: number
+  readonly segmentSeconds: number
+  readonly segmentCount: number
+  readonly mimeTypes: readonly string[]
+  readonly compatible?: true
+}
+
+export const STEAM_COMPATIBLE_WINDOW_SECONDS = 4
+
+export type SteamClipPlayback = { revision: string } & (
+  | { videoUrl: string; stream?: never }
+  | { stream: SteamFragmentStream; videoUrl?: never }
+)
+
+export function steamFragmentUrl(id: string, revision: string, track: number, fragment: number): string {
+  return `ssm-asset://clip-fragment/${id}/${track}/${fragment}?v=${revision}`
+}
+
 export const STEAM_CLIP_ID = /^[a-f0-9]{64}$/
 
 export function steamClipUrl(kind: 'cover' | 'video', id: string, revision?: string): string {

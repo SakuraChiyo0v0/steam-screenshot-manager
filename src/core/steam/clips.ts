@@ -3,7 +3,7 @@ import { lstat, open, readdir, realpath } from 'node:fs/promises'
 import { join } from 'node:path'
 import { isInsideRoot } from '@core/library/asset-paths'
 import { AppError } from '@shared/errors'
-import { mediaRange, type SteamClipState, type SteamMediaKind, type SteamMediaRange } from '@shared/steam-clip'
+import { mediaRange, type SteamClipState, type SteamFragmentStream, type SteamMediaKind, type SteamMediaRange } from '@shared/steam-clip'
 
 const CLIP_DIR = /^clip_(\d{1,20})_(\d{4})(\d{2})(\d{2})_(\d{2})(\d{2})(\d{2})$/
 const BACKGROUND_DIR = /^bg_(\d{1,20})_(\d{4})(\d{2})(\d{2})_(\d{2})(\d{2})(\d{2})(?:_\d+)?$/
@@ -38,6 +38,7 @@ export interface ClipSession {
   readonly durationSeconds: number
   readonly segmentSeconds: number | null
   readonly tracks: string[][]
+  readonly mimeTypes?: readonly string[]
 }
 
 function missing(error: unknown): boolean {
@@ -154,6 +155,7 @@ async function inspectSession(
   const fixed = readFixedTemplate(templates, hasAudio ? 2 : 1)
   if (kind === 'background' && !fixed) return { state: 'unsupported' }
   const tracks: string[][] = []
+  let streamable = fixed !== null
   for (const index of hasAudio ? [0, 1] : [0]) {
     const init = `init-stream${index}.m4s`
     const chunks = [...regular].flatMap(name => {
@@ -166,9 +168,21 @@ async function inspectSession(
     if (kind === 'background' && fixed && (
       chunks[0].number !== fixed.first || chunks.length < Math.ceil(durationSeconds / fixed.seconds)
     )) return { state: 'incomplete' }
+    streamable &&= chunks[0].number === fixed?.first
     tracks.push([init, ...chunks.map(chunk => chunk.name)])
   }
-  return { state: 'ready', session: { directory, startSeconds, durationSeconds, segmentSeconds: fixed?.seconds ?? null, tracks } }
+  const representations = manifest.match(/<Representation\b[^>]*>/g) ?? []
+  const mimeTypes = streamable && representations.length === tracks.length
+    ? tracks.map((_, index) => {
+        const representation = representations.find(tag => attribute(tag, 'id') === String(index)) ?? ''
+        const mime = index === 0 ? 'video/mp4' : 'audio/mp4'
+        const codec = attribute(representation, 'codecs') ?? ''
+        return attribute(representation, 'mimeType') === mime && /^[a-z0-9.]{1,64}$/i.test(codec)
+          ? `${mime}; codecs="${codec}"` : ''
+      })
+    : []
+  const session = { directory, startSeconds, durationSeconds, segmentSeconds: fixed?.seconds ?? null, tracks }
+  return { state: 'ready', session: mimeTypes.length && mimeTypes.every(Boolean) ? { ...session, mimeTypes } : session }
 }
 
 export async function scanClipFolders(folders: readonly ClipFolder[]): Promise<{ clips: SteamClip[]; unreadableFolders: number }> {
@@ -222,11 +236,13 @@ export function selectClipTracks(session: ClipSession, range?: SteamMediaRange):
   tracks: string[][]
 } {
   if (!range) return { start: session.startSeconds, duration: session.durationSeconds, tracks: session.tracks }
-  const { startSeconds, endSeconds } = range
+  if (!mediaRange(range.startSeconds, range.endSeconds, session.durationSeconds)) throw new AppError('CLIP_RANGE_INVALID')
+  return selectClipWindow(session, range.startSeconds, range.endSeconds)
+}
+
+export function selectClipWindow(session: ClipSession, startSeconds: number, endSeconds: number): ReturnType<typeof selectClipTracks> {
   const segment = session.segmentSeconds
-  if (!segment || !mediaRange(startSeconds, endSeconds, session.durationSeconds)) {
-    throw new AppError('CLIP_RANGE_INVALID')
-  }
+  if (!segment) throw new AppError('CLIP_RANGE_INVALID')
   // 分片数组从保留区间的首个编号开始。两侧多带分片供关键帧解码和音频对齐。
   const first = Math.max(0, Math.floor(startSeconds / segment) - 1)
   const lastExclusive = Math.ceil(endSeconds / segment) + 1
@@ -235,6 +251,30 @@ export function selectClipTracks(session: ClipSession, range?: SteamMediaRange):
     duration: endSeconds - startSeconds,
     tracks: session.tracks.map(([init, ...chunks]) => [init, ...chunks.slice(first, lastExclusive)])
   }
+}
+
+export function clipFragmentStream(session: ClipSession, selection: ReturnType<typeof selectClipTracks>, background: boolean): SteamFragmentStream | null {
+  const { mimeTypes, segmentSeconds } = session
+  if (!mimeTypes || !segmentSeconds || segmentSeconds > 8) return null
+  const video = selection.tracks[0]
+  const first = session.tracks[0].indexOf(video[1]) - 1
+  if (first < 0) return null
+  const sessionFirst = background
+    ? session.startSeconds
+    : Math.floor(session.startSeconds / segmentSeconds) * segmentSeconds
+  return {
+    start: selection.start, duration: selection.duration, segmentSeconds,
+    firstSegmentStart: sessionFirst + first * segmentSeconds,
+    segmentCount: Math.min(...selection.tracks.map(track => track.length)) - 1, mimeTypes
+  }
+}
+
+export async function clipFragmentPath(directory: string, file: string): Promise<string> {
+  const path = join(directory, file)
+  const info = await lstat(path)
+  const actual = await realpath(path)
+  if (!info.isFile() || info.size === 0 || !isInsideRoot(directory, actual)) throw new AppError('CLIP_UNAVAILABLE')
+  return actual
 }
 
 export async function clipCoverPath(clip: SteamClip): Promise<string | null> {

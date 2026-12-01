@@ -31,3 +31,8 @@
 .clip-player video, .clip-player .clip-cover { max-height: 52vh; background: var(--stage); border-radius: 8px; }
 .clip-player .clip-actions { margin-top: 16px; justify-content: end; }
 .clip-range { margin-top: 14px; }
+.clip-fragment-video:not(:fullscreen)::-webkit-media-controls-timeline,
+.clip-fragment-video:not(:fullscreen)::-webkit-media-controls-current-time-display,
+.clip-fragment-video:not(:fullscreen)::-webkit-media-controls-time-remaining-display { display: none; }
+.clip-progress { display: flex; align-items: center; gap: 10px; margin-top: 8px; font-variant-numeric: tabular-nums; }
+.clip-progress input { flex: 1; min-width: 0; }

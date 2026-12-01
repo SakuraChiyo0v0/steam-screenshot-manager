@@ -4,15 +4,16 @@ import { copyFile, lstat, readdir, realpath, unlink } from 'node:fs/promises'
 import { basename, dirname, extname, join } from 'node:path'
 import { app, dialog } from 'electron'
 import { isInsideRoot } from '@core/library/asset-paths'
+import { verifyMediaTools } from '@core/media/ffmpeg-tools'
 import { listSources } from '@core/library/index-writer'
 import { listGames } from '@core/library/queries'
 import { readAppManifest } from '@core/steam/vdf-files'
 import { discoverSteamRoots } from '@core/steam/discovery'
 import { parseGameDirectory, gameKeyFor, hashFile } from '@core/steam/scanner'
-import { clipCoverPath, scanClipFolders, steamClipsDirectory, type ClipFolder, type SteamClip } from '@core/steam/clips'
-import { createClipPreview, discardClipPreview } from '@core/steam/clip-video'
+import { clipCoverPath, clipFragmentPath, clipFragmentStream, readClipSession, scanClipFolders, selectClipTracks, steamClipsDirectory, type ClipFolder, type ClipSession, type SteamClip } from '@core/steam/clips'
+import { createClipMp4, createCompatibleClipFragment, discardClipMp4 } from '@core/steam/clip-video'
 import { AppError } from '@shared/errors'
-import { mediaRange, STEAM_CLIP_ID, steamClipUrl, type SteamClipCatalog, type SteamMediaKind, type SteamMediaRange } from '@shared/steam-clip'
+import { mediaRange, STEAM_CLIP_ID, STEAM_COMPATIBLE_WINDOW_SECONDS, steamClipUrl, type SteamClipCatalog, type SteamClipPlayback, type SteamMediaKind, type SteamMediaRange } from '@shared/steam-clip'
 import { getAppContext } from './app-context'
 import { appMediaTools } from './media-tools'
 import { resolveProtectedRoots } from './paths'
@@ -25,7 +26,23 @@ interface CustomMediaRoot {
 }
 let customRoot: CustomMediaRoot | null = null
 let active: AbortController | null = null
-let preview: { id: string; revision: string; folder: string; file: string; range?: SteamMediaRange } | null = null
+interface PreparedClip {
+  readonly id: string
+  readonly revision: string
+  readonly file?: { folder: string; file: string }
+  readonly fragments?: { directory: string; tracks: readonly (readonly string[])[] }
+  readonly compatible?: CompatibleClip
+}
+
+interface CompatibleClip {
+  readonly session: ClipSession
+  readonly cacheRoot: string
+  readonly tools: ReturnType<typeof appMediaTools>
+  readonly signal: AbortController
+  current?: AbortController
+}
+
+let preview: PreparedClip | null = null
 let exporting = false
 let cacheInitialized = false
 
@@ -151,7 +168,7 @@ async function prepareCache(root: string): Promise<void> {
     const old = await readdir(root, { withFileTypes: true })
     for (const entry of old) {
       if (entry.isDirectory() && /^preview-[a-zA-Z0-9]{6}$/.test(entry.name)) {
-        await discardClipPreview(join(root, entry.name))
+        await discardClipMp4(join(root, entry.name))
       }
     }
   } catch (error) {
@@ -171,28 +188,54 @@ function readRange(payload: unknown, clip: SteamClip): SteamMediaRange | undefin
   return selected
 }
 
-export async function prepareSteamClip(payload: unknown): Promise<{ videoUrl: string; revision: string }> {
+export async function prepareSteamClip(payload: unknown): Promise<SteamClipPlayback> {
   const clip = knownClip(payload)
   if (active || exporting) throw new AppError('JOB_RUNNING')
   if (clip.state !== 'ready') throw new AppError('CLIP_UNAVAILABLE')
-  const range = readRange(payload, clip)
-  const tools = appMediaTools()
+  const compatible = (payload as { compatible?: unknown }).compatible
+  if (compatible !== undefined && typeof compatible !== 'boolean') throw new AppError('IPC_INVALID_INPUT')
   const controller = new AbortController()
   active = controller
   try {
-    if (preview) {
-      await discardClipPreview(preview.folder)
-      preview = null
+    const previous = preview
+    preview = null
+    previous?.compatible?.signal.abort()
+    if (previous?.file) await discardClipMp4(previous.file.folder)
+    const revision = randomUUID()
+    const background = clip.folder.kind === 'background'
+    const session = await readClipSession(clip).catch(() => { throw new AppError('CLIP_UNAVAILABLE') })
+    const selection = selectClipTracks(session)
+    controller.signal.throwIfAborted()
+    const stream = compatible ? null : clipFragmentStream(session, selection, background)
+    if (stream) {
+      preview = { id: clip.id, revision, fragments: { directory: session.directory, tracks: selection.tracks } }
+      return { revision, stream }
     }
     const root = join(app.getPath('userData'), 'steam-clip-previews')
     await prepareCache(root)
-    const result = await createClipPreview(clip, root, controller.signal, tools, range)
+    const tools = appMediaTools()
+    if (background) {
+      await verifyMediaTools(tools, controller.signal)
+      controller.signal.throwIfAborted()
+      const video = 'avc1.42C01F'
+      const codecs = session.tracks.length > 1 ? `${video}, mp4a.40.2` : video
+      const duration = session.durationSeconds
+      const segmentSeconds = STEAM_COMPATIBLE_WINDOW_SECONDS
+      preview = { id: clip.id, revision, compatible: { session, cacheRoot: root, tools, signal: controller } }
+      return {
+        revision,
+        stream: {
+          start: 0, duration, firstSegmentStart: 0, segmentSeconds, compatible: true,
+          segmentCount: Math.ceil(duration / segmentSeconds), mimeTypes: [`video/mp4; codecs="${codecs}"`]
+        }
+      }
+    }
+    const file = await createClipMp4(clip, root, controller.signal, tools, undefined, true)
     if (controller.signal.aborted) {
-      await discardClipPreview(result.folder)
+      await discardClipMp4(file.folder)
       throw new AppError('CLIP_CANCELLED')
     }
-    const revision = randomUUID()
-    preview = { id: clip.id, revision, range, ...result }
+    preview = { id: clip.id, revision, file }
     return { videoUrl: steamClipUrl('video', clip.id, revision), revision }
   } catch (error) {
     if (controller.signal.aborted) throw new AppError('CLIP_CANCELLED')
@@ -213,10 +256,14 @@ export async function exportSteamClip(payload: unknown): Promise<{ fileName: str
   const current = preview
   const revision = (payload as { revision?: unknown })?.revision
   if (!current || current.id !== clip.id || current.revision !== revision) throw new AppError('CLIP_UNAVAILABLE')
+  const range = readRange(payload, clip)
 
   exporting = true
+  const controller = new AbortController()
+  active = controller
+  let output: { folder: string; file: string } | undefined
   try {
-    const suffix = current.range ? `_${current.range.startSeconds}s-${current.range.endSeconds}s` : ''
+    const suffix = range ? `_${range.startSeconds}s-${range.endSeconds}s` : ''
     const saved = await dialog.showSaveDialog({
       title: '导出 Steam 视频', defaultPath: join(app.getPath('videos'), `${clip.name}${suffix}.mp4`),
       filters: [{ name: 'MP4 视频', extensions: ['mp4'] }]
@@ -238,8 +285,16 @@ export async function exportSteamClip(payload: unknown): Promise<{ fileName: str
     }
     const destination = join(directory, fileName)
     try {
-      const expected = await hashFile(current.file)
-      await copyFile(current.file, destination, constants.COPYFILE_EXCL)
+      if (await lstat(destination).catch(error => {
+        if (error.code !== 'ENOENT') throw error
+        return null
+      })) throw new AppError('CLIP_EXPORT_EXISTS')
+      const root = join(app.getPath('userData'), 'steam-clip-previews')
+      await prepareCache(root)
+      output = await createClipMp4(clip, root, controller.signal, appMediaTools(), range)
+      const expected = await hashFile(output.file)
+      controller.signal.throwIfAborted()
+      await copyFile(output.file, destination, constants.COPYFILE_EXCL)
       const exported = await lstat(destination)
       try {
         if (await hashFile(destination) !== expected) throw new AppError('LIB_HASH_MISMATCH')
@@ -251,6 +306,7 @@ export async function exportSteamClip(payload: unknown): Promise<{ fileName: str
         throw error
       }
     } catch (error) {
+      if (controller.signal.aborted) throw new AppError('CLIP_CANCELLED')
       if (error instanceof AppError) throw error
       const code = (error as NodeJS.ErrnoException | null)?.code
       if (code === 'EEXIST') throw new AppError('CLIP_EXPORT_EXISTS')
@@ -259,6 +315,8 @@ export async function exportSteamClip(payload: unknown): Promise<{ fileName: str
     }
     return { fileName }
   } finally {
+    if (output) await discardClipMp4(output.folder)
+    active = null
     exporting = false
   }
 }
@@ -266,13 +324,44 @@ export async function exportSteamClip(payload: unknown): Promise<{ fileName: str
 export async function resolveClipMedia(kind: 'cover' | 'video', id: string, revision: string | null): Promise<string | null> {
   if (!STEAM_CLIP_ID.test(id)) return null
   const clip = catalog.get(id)
-  if (kind === 'video') return clip && preview?.id === id && preview.revision === revision ? preview.file : null
+  if (kind === 'video') return clip && preview?.id === id && preview.revision === revision ? preview.file?.file ?? null : null
   return clip?.hasCover ? clipCoverPath(clip) : null
+}
+
+export async function resolveClipFragment(
+  id: string, revision: string | null, track: number, index: number, signal: AbortSignal
+): Promise<string | Uint8Array<ArrayBuffer> | null> {
+  const current = preview
+  if (!current || current.id !== id || current.revision !== revision) return null
+  const compatible = current.compatible
+  if (compatible) {
+    const window = STEAM_COMPATIBLE_WINDOW_SECONDS
+    const start = (index - 1) * window
+    if (track !== 0 || index < 1 || start >= compatible.session.durationSeconds) return null
+    compatible.current?.abort()
+    const controller = new AbortController()
+    compatible.current = controller
+    try {
+      const end = Math.min(start + window, compatible.session.durationSeconds)
+      const combined = AbortSignal.any([signal, controller.signal, compatible.signal.signal])
+      const bytes = await createCompatibleClipFragment(compatible.session, compatible.cacheRoot, combined, compatible.tools, start, end)
+      return preview === current ? bytes : null
+    } catch {
+      return null
+    } finally {
+      if (compatible.current === controller) compatible.current = undefined
+    }
+  }
+  const file = current.fragments?.tracks[track]?.[index]
+  if (!file || !current.fragments) return null
+  const path = await clipFragmentPath(current.fragments.directory, file).catch(() => null)
+  return preview === current ? path : null
 }
 
 export function disposeSteamClips(): void {
   cancelSteamClip()
-  const folder = preview?.folder
+  const folder = preview?.file?.folder
+  preview?.compatible?.signal.abort()
   preview = null
-  if (folder) void discardClipPreview(folder)
+  if (folder) void discardClipMp4(folder)
 }
