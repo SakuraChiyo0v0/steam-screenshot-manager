@@ -53,7 +53,7 @@ function Header({ icon, title, description }: { icon?: ReactNode; title: ReactNo
   )
 }
 
-const has = (node: ReactNode): boolean => node != null && node !== false
+const has = (node: ReactNode): boolean => node !== null && node !== undefined && node !== false
 
 export function SettingsCard({ icon, title, description, children, wide, className, ...rest }: CardProps): React.JSX.Element {
   return (
@@ -71,18 +71,26 @@ interface ExpanderProps extends Omit<HTMLAttributes<HTMLDivElement>, 'title'> {
   /** 头一行靠右的主控件（开关、计数、按钮） */
   control?: ReactNode
   defaultOpen?: boolean
-  /** 受控展开：有未保存改动时调用方可以强制展开 */
+  /**
+   * 受控展开：传 true 强制展开、false 强制折叠、undefined 交给用户。
+   * 受控时用户点箭头仍然有效——内部状态会跟着翻，再和 openProp 求并集，
+   * 所以「传 true 强制展开」不会把箭头锁死（曾经就是这样，关掉开关后子项永远打不开）。
+   */
   open?: boolean
   children?: ReactNode
+  /** 卡片没有图标时设 true：子行不缩进，否则子行文字比标题多缩进 36px */
+  flat?: boolean
 }
 
-export function SettingsExpander({ icon, title, description, control, defaultOpen = false, open: openProp, children, className, ...rest }: ExpanderProps): React.JSX.Element {
+export function SettingsExpander({ icon, title, description, control, defaultOpen = false, open: openProp, flat, children, className, ...rest }: ExpanderProps): React.JSX.Element {
   const [openState, setOpenState] = useState(defaultOpen)
-  const open = openProp ?? openState
+  // 受控值只能"强制打开"，不能"强制关闭"：用户手动点开的不会被它压回去
+  const open = openProp === true || openState
+  const toggle = () => setOpenState(!open)
   const panelId = useId()
   const hasChildren = has(children)
   return (
-    <div className={`set-expander ${className ?? ''}`.trim()} data-open={(open && hasChildren) || undefined} {...rest}>
+    <div className={`set-expander ${className ?? ''}`.trim()} data-open={(open && hasChildren) || undefined} data-flat={flat || undefined} {...rest}>
       <div className="set-card">
         <Header icon={icon} title={title} description={description} />
         <div className="set-control">
@@ -94,7 +102,7 @@ export function SettingsExpander({ icon, title, description, control, defaultOpe
               aria-expanded={open}
               aria-controls={panelId}
               aria-label={open ? '收起' : '展开'}
-              onClick={() => setOpenState(!open)}
+              onClick={toggle}
             >
               <CaretDownIcon size={16} />
             </button>
@@ -120,8 +128,8 @@ interface RowProps extends Omit<HTMLAttributes<HTMLDivElement>, 'title'> {
 /** 展开卡片里的一行子选项 */
 export function SettingsRow({ title, description, children, wide, className, ...rest }: RowProps): React.JSX.Element {
   return (
-    <div className={`set-row ${wide ? 'set-row-wide' : ''} ${title == null ? 'set-row-bare' : ''} ${className ?? ''}`.trim()} {...rest}>
-      {title != null && (
+    <div className={`set-row ${wide ? 'set-row-wide' : ''} ${title === null || title === undefined ? 'set-row-bare' : ''} ${className ?? ''}`.trim()} {...rest}>
+      {title !== null && title !== undefined && (
         <div className="set-text">
           <div className="set-title">{title}</div>
           {description && <div className="set-desc">{description}</div>}

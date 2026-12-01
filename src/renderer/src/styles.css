@@ -2376,8 +2376,10 @@ h1 {
   font-size: var(--text-md);
 }
 
-/* 普通按钮 32px 高；依赖内边距撑高的（侧栏、卡片、标签、缩略图）保持 auto */
-.main-content button:not(.nav-item):not(.icon-button):not(.card-main):not(.back-link):not(.text-button):not(.tabs button):not(.set-toggle) {
+/* 普通按钮 32px 高；依赖内边距撑高的（侧栏、卡片、标签、缩略图）保持 auto。
+   选择器用 :where() 包起来是为了压住特异性：不加的话这一串 :not() 会抬到 (0,8,0)，
+   把下面想给页头主按钮 36px、分段选择 / 卡片内按钮 28px 的规则全压掉，规则写了等于没写。 */
+:where(.main-content) button:where(:not(.nav-item), :not(.icon-button), :not(.card-main), :not(.back-link), :not(.text-button), :not(.tabs button), :not(.set-toggle)) {
   height: 32px;
   padding: 0 14px;
   border-radius: var(--radius-sm);
