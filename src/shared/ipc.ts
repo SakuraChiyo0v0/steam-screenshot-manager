@@ -6,6 +6,7 @@
  */
 
 import type { Err, Ok } from './errors'
+import type { SteamClipCatalog, SteamMediaRange } from './steam-clip'
 import type { SteamScreenshotPreview, SteamScreenshotResult, SteamScreenshotState, SteamScreenshotTarget } from './steam-screenshot'
 import type {
   AccountSummaryDto,
@@ -53,6 +54,12 @@ import type {
 } from './types'
 
 export const IPC_CHANNELS = {
+  steamClipsList: 'steamclips:list',
+  steamClipsPickFolder: 'steamclips:pickFolder',
+  steamClipsClearFolder: 'steamclips:clearFolder',
+  steamClipPrepare: 'steamclips:prepare',
+  steamClipCancel: 'steamclips:cancel',
+  steamClipExport: 'steamclips:export',
   steamScreenshotTargets: 'steamscreenshots:targets',
   steamScreenshotPreview: 'steamscreenshots:preview',
   steamScreenshotRun: 'steamscreenshots:run',
@@ -148,6 +155,8 @@ export const IPC_EVENTS = {
 
 /** 暴露给渲染层的方法名白名单（invoke 型）。 */
 export const EXPOSED_METHODS = [
+  'listSteamClips', 'pickSteamClipsFolder', 'clearSteamClipsFolder',
+  'prepareSteamClip', 'cancelSteamClip', 'exportSteamClip',
   'getSteamScreenshotTargets', 'previewSteamScreenshots', 'restoreSteamScreenshots',
   'getSteamScreenshotState', 'cancelSteamScreenshots', 'undoSteamScreenshots',
   'getAppInfo',
@@ -230,6 +239,12 @@ export const EVENT_METHODS = [
 
 /** 方法名到通道的映射：preload 与主进程共用，避免两处清单漂移。 */
 export const METHOD_TO_CHANNEL: Readonly<Record<ExposedMethod, IpcChannel>> = {
+  listSteamClips: IPC_CHANNELS.steamClipsList,
+  pickSteamClipsFolder: IPC_CHANNELS.steamClipsPickFolder,
+  clearSteamClipsFolder: IPC_CHANNELS.steamClipsClearFolder,
+  prepareSteamClip: IPC_CHANNELS.steamClipPrepare,
+  cancelSteamClip: IPC_CHANNELS.steamClipCancel,
+  exportSteamClip: IPC_CHANNELS.steamClipExport,
   getSteamScreenshotTargets: IPC_CHANNELS.steamScreenshotTargets,
   previewSteamScreenshots: IPC_CHANNELS.steamScreenshotPreview,
   restoreSteamScreenshots: IPC_CHANNELS.steamScreenshotRun,
@@ -385,6 +400,12 @@ export interface UploadStartPayload {
 
 /** 渲染层可用的接口，由 preload 注入到 window.api。 */
 export interface RendererApi {
+  listSteamClips(): Promise<IpcResult<SteamClipCatalog>>
+  pickSteamClipsFolder(): Promise<IpcResult<SteamClipCatalog | null>>
+  clearSteamClipsFolder(): Promise<IpcResult<SteamClipCatalog>>
+  prepareSteamClip(input: { id: string; range?: SteamMediaRange }): Promise<IpcResult<{ videoUrl: string; revision: string }>>
+  cancelSteamClip(): Promise<IpcResult<null>>
+  exportSteamClip(input: { id: string; revision: string }): Promise<IpcResult<{ fileName: string } | null>>
   getSteamScreenshotTargets(): Promise<IpcResult<SteamScreenshotTarget[]>>
   previewSteamScreenshots(input: { targetId: string; accountId: string; gameKeys: string[] }): Promise<IpcResult<SteamScreenshotPreview>>
   restoreSteamScreenshots(input: { planId: string }): Promise<IpcResult<SteamScreenshotResult>>

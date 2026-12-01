@@ -17,6 +17,8 @@ import { readSettings } from '@core/settings/settings-store'
 import { getAppContext } from './app-context'
 import { notePreviewRequest, requestPreview } from './preview-queue'
 import { materializeAsset } from './asset-materialize'
+import { resolveClipMedia } from './steam-clip-job'
+import { clipVideoResponse } from './clip-media'
 
 export const ASSET_SCHEME = 'ssm-asset'
 const ASSET_HOST = 'asset'
@@ -65,6 +67,16 @@ export function registerAssetProtocol(userDataRoot: string): void {
   protocol.handle(ASSET_SCHEME, async (request) => {
     try {
       const url = new URL(request.url)
+      if (url.hostname === 'clip-cover' || url.hostname === 'clip-video') {
+        try {
+          const video = url.hostname === 'clip-video'
+          const file = await resolveClipMedia(video ? 'video' : 'cover', url.pathname.slice(1), url.searchParams.get('v'))
+          if (!file) return new Response(null, { status: 404 })
+          return await (video ? clipVideoResponse(file, request) : fileResponse(file))
+        } catch {
+          return new Response(null, { status: 404 })
+        }
+      }
       const wantsMini = url.hostname === MINI_HOST
       const wantsThumbnail = url.hostname === THUMBNAIL_HOST || wantsMini
       if (url.hostname !== ASSET_HOST && url.hostname !== THUMBNAIL_HOST && !wantsMini) {

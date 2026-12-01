@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ImagesIcon,
+  FilmStripIcon,
   SquaresFourIcon,
   CloudArrowUpIcon,
   GearSixIcon,
@@ -65,14 +66,16 @@ import { SetupChecklist, type SetupStep } from './SetupChecklist'
 import { describeError } from '@shared/messages'
 import { Diagnostics } from './Diagnostics'
 import { SyncCenter } from './SyncCenter'
+import { SteamClips } from './SteamClips'
 
-type Page = 'library' | 'all' | 'sync' | 'settings'
+type Page = 'library' | 'all' | 'clips' | 'sync' | 'settings'
 type Theme = 'dark' | 'light' | 'system'
 type InstalledFilter = 'all' | 'installed' | 'uninstalled'
 
 const nav = [
   { id: 'library', title: '游戏库', icon: SquaresFourIcon },
   { id: 'all', title: '全部截图', icon: ImagesIcon },
+  { id: 'clips', title: 'Steam 录像', icon: FilmStripIcon },
   { id: 'sync', title: '同步中心', icon: CloudArrowUpIcon }
 ] as const
 
@@ -1065,6 +1068,7 @@ export function App() {
                 {
                   library: '游戏库',
                   all: '全部截图',
+                  clips: 'Steam 录像',
                   sync: '同步中心',
                   settings: '设置'
                 }[page]}
@@ -1077,6 +1081,7 @@ export function App() {
                       ? `${stats.games} 款游戏 · ${stats.assets} 张截图 · ${formatBytes(stats.bytes)}`
                       : '按游戏收藏，随时重温。',
                     all: '每一个值得留下的瞬间。',
+                    clips: '播放已保存剪辑，或从后台录像选段导出。',
                     sync: '让珍贵的画面，在每台设备上延续。',
                     settings: '按你的习惯，安放每一份回忆。'
                   }[page]}
@@ -1347,6 +1352,7 @@ export function App() {
           </>
         )}
 
+        {page === 'clips' && <SteamClips />}
         {page === 'sync' && <SyncCenter />}
         {page === 'settings' && (
           <div className="settings-stack">

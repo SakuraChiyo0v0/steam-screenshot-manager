@@ -135,6 +135,7 @@ import {
 } from './archive-job'
 import { resolveProtectedRoots } from './paths'
 import { cancelScan, getScanStatus, startScan } from './scan-job'
+import { cancelSteamClip, clearSteamClipsFolder, exportSteamClip, listSteamClips, pickSteamClips, prepareSteamClip } from './steam-clip-job'
 
 function handle(channel: string, handler: (payload: unknown) => unknown): void {
   ipcMain.handle(channel, async (_event, payload: unknown) => {
@@ -233,6 +234,12 @@ function toGalleryAsset(detail: AssetSummary): GalleryAssetDto {
 }
 
 export function registerIpcHandlers(): void {
+  handle(IPC_CHANNELS.steamClipsList, listSteamClips)
+  handle(IPC_CHANNELS.steamClipsPickFolder, pickSteamClips)
+  handle(IPC_CHANNELS.steamClipsClearFolder, clearSteamClipsFolder)
+  handle(IPC_CHANNELS.steamClipPrepare, prepareSteamClip)
+  handle(IPC_CHANNELS.steamClipCancel, cancelSteamClip)
+  handle(IPC_CHANNELS.steamClipExport, exportSteamClip)
   handle(IPC_CHANNELS.steamScreenshotTargets, () => getSteamScreenshotTargets())
   handle(IPC_CHANNELS.steamScreenshotPreview, payload => previewSteamScreenshotRestore(parseSteamScreenshotPreview(payload)))
   handle(IPC_CHANNELS.steamScreenshotRun, payload => runSteamScreenshotRestore(parseSteamScreenshotJob(payload, 'planId')))

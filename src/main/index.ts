@@ -16,6 +16,7 @@ import { readSettings } from '@core/settings/settings-store'
 import { registerAssetProtocol, registerAssetScheme } from './asset-protocol'
 import { disposeAppContext, getAppContext, initAppContext, type AppContext } from './app-context'
 import { registerIpcHandlers } from './ipc'
+import { disposeSteamClips } from './steam-clip-job'
 import { readVerifyScanTarget, runVerifyScan } from './verify-scan'
 import { readVerifyArchiveTarget, runVerifyArchive } from './verify-archive'
 import { readVerifyUploadTarget, runVerifyUpload } from './verify-upload'
@@ -444,6 +445,7 @@ app.on('window-all-closed', () => {
   })
 
   app.on('before-quit', () => {
+    disposeSteamClips()
     disposeAppContext()
   })
 }

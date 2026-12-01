@@ -38,6 +38,15 @@ export const ERROR_CODES = {
   DAV_NOT_WEBDAV: 'DAV_NOT_WEBDAV',
   /** 跨站重定向被拒绝 */
   DAV_REDIRECT_REJECTED: 'DAV_REDIRECT_REJECTED',
+  CLIP_FOLDER_INVALID: 'CLIP_FOLDER_INVALID',
+  CLIP_UNAVAILABLE: 'CLIP_UNAVAILABLE',
+  CLIP_RANGE_INVALID: 'CLIP_RANGE_INVALID',
+  CLIP_FFMPEG_MISSING: 'CLIP_FFMPEG_MISSING',
+  CLIP_FFMPEG_ENCODER_MISSING: 'CLIP_FFMPEG_ENCODER_MISSING',
+  CLIP_CONVERSION_FAILED: 'CLIP_CONVERSION_FAILED',
+  CLIP_CANCELLED: 'CLIP_CANCELLED',
+  CLIP_EXPORT_EXISTS: 'CLIP_EXPORT_EXISTS',
+  CLIP_EXPORT_FAILED: 'CLIP_EXPORT_FAILED',
   /** 远端地址能连通，但路径不可用（前缀不对、目录不存在或不在放行范围内） */
   DAV_PATH_INVALID: 'DAV_PATH_INVALID',
   /** 备份地址当前取不到：盘没挂上、共享掉线、凭据失效 */
@@ -72,6 +81,15 @@ export const ERROR_META: Readonly<Record<ErrorCode, ErrorCodeMeta>> = {
   DAV_CAPACITY: { message: '远端容量不足', retriable: true },
   DAV_NOT_WEBDAV: { message: '该地址不是可用的 WebDAV 服务', retriable: false },
   DAV_REDIRECT_REJECTED: { message: '跨站重定向已被拒绝', retriable: false },
+  CLIP_FOLDER_INVALID: { message: '请选择 Steam 录制目录，或其中的 clips / video 文件夹', retriable: true },
+  CLIP_UNAVAILABLE: { message: '录像分片不完整、已被覆盖或已移动，请刷新列表', retriable: true },
+  CLIP_RANGE_INVALID: { message: '请选择保留范围内至少 0.1 秒的有效片段', retriable: true },
+  CLIP_FFMPEG_MISSING: { message: '请安装 FFmpeg，将 ffmpeg 和 ffprobe 加入 PATH，再重启应用', retriable: true },
+  CLIP_FFMPEG_ENCODER_MISSING: { message: '当前 FFmpeg 缺少 H.264 编码器，请使用包含 libx264 的版本', retriable: true },
+  CLIP_CONVERSION_FAILED: { message: '无法生成完整视频，请检查录像分片、FFmpeg 和可用磁盘空间', retriable: true },
+  CLIP_CANCELLED: { message: '已取消准备视频', retriable: true },
+  CLIP_EXPORT_EXISTS: { message: '同名文件已存在，请换一个文件名', retriable: true },
+  CLIP_EXPORT_FAILED: { message: '无法写入导出文件，请检查目标目录权限和可用空间', retriable: true },
   DAV_PATH_INVALID: { message: '远端路径不可用', retriable: false },
   BACKUP_TARGET_UNAVAILABLE: { message: '备份地址暂时取不到', retriable: true },
   APP_INTERNAL: { message: '应用内部错误', retriable: false }
