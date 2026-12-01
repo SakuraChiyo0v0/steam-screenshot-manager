@@ -80,14 +80,21 @@ jobs:
         run: pnpm dist
 
       - name: Verify bundled media tools without system FFmpeg
+        timeout-minutes: 2
         run: |
           $env:Path = "$env:SystemRoot\System32;$env:SystemRoot"
           foreach ($tool in 'ffmpeg', 'ffprobe') {
             if (Get-Command $tool -ErrorAction SilentlyContinue) { throw "系统工具已存在：$tool" }
           }
           $electron = (Get-ChildItem release/win-unpacked -Filter '*.exe' | Select-Object -First 1).FullName
-          $result = & $electron --check-media-tools
-          if ($LASTEXITCODE -ne 0) { throw "媒体工具自检失败" }
+          $stdout = Join-Path $env:RUNNER_TEMP 'media-check.json'
+          $stderr = Join-Path $env:RUNNER_TEMP 'media-check.log'
+          $process = Start-Process -FilePath $electron -ArgumentList '--check-media-tools' -WindowStyle Hidden -Wait -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+          if ($process.ExitCode -ne 0) {
+            Get-Content $stderr
+            throw "媒体工具自检失败"
+          }
+          $result = Get-Content $stdout -Raw
           $check = $result | ConvertFrom-Json
           if (!$check.packaged -or $check.source -ne 'bundled') { throw "未使用随包媒体工具" }
           $result
