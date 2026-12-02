@@ -376,6 +376,22 @@ img {
 .search-control .icon-button {
   padding: 2px;
 }
+.gallery-actions { gap: 12px; flex-wrap: wrap; }
+.gallery-actions .actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.gallery-actions label { display: inline-flex; align-items: center; gap: 6px; }
+.gallery-actions input[type='date'] { width: auto; }
+.shot-select-marker {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  min-width: 26px;
+  padding: 3px 6px;
+  border-radius: 5px;
+  background: var(--bg);
+  color: var(--text);
+  text-align: center;
+}
+.shot-card [aria-pressed='true'] .shot-select-marker { background: var(--accent); color: var(--accent-text); }
 .result-toolbar {
   display: flex;
   align-items: center;
@@ -982,9 +998,11 @@ dialog::backdrop {
   margin-bottom: 16px;
 }
 .filmstrip {
+  --filmstrip-thumb-width: 122px;
+  --filmstrip-gap: 12px;
   display: flex;
   justify-content: safe center;
-  gap: 12px;
+  gap: var(--filmstrip-gap);
   overflow-x: auto;
   padding: 5px;
   user-select: none;
@@ -994,7 +1012,7 @@ dialog::backdrop {
   border: 2px solid transparent;
   padding: 3px;
   border-radius: var(--radius-sm);
-  flex: 0 0 122px;
+  flex: 0 0 var(--filmstrip-thumb-width);
   background: transparent;
   opacity: 0.6;
 }
@@ -1206,8 +1224,8 @@ dialog::backdrop {
   .filmstrip-footer {
     padding: 14px 16px 18px;
   }
-  .filmstrip button {
-    flex-basis: 100px;
+  .filmstrip {
+    --filmstrip-thumb-width: 100px;
   }
   .task-row {
     flex-wrap: wrap;
@@ -1524,8 +1542,7 @@ dialog::backdrop {
 }
 
 .filmstrip-spacer {
-  /* 与 .filmstrip button 的 flex-basis 保持一致，保证滚动宽度不变 */
-  flex: 0 0 122px;
+  flex: 0 0 calc(var(--placeholder-count) * (var(--filmstrip-thumb-width) + var(--filmstrip-gap)) - var(--filmstrip-gap));
 }
 /* 相册滚动到底的自动加载提示（不再是需要手点的按钮） */
 .load-more-sentinel {
@@ -2379,7 +2396,7 @@ h1 {
 /* 普通按钮 32px 高；依赖内边距撑高的（侧栏、卡片、标签、缩略图）保持 auto。
    选择器用 :where() 包起来是为了压住特异性：不加的话这一串 :not() 会抬到 (0,8,0)，
    把下面想给页头主按钮 36px、分段选择 / 卡片内按钮 28px 的规则全压掉，规则写了等于没写。 */
-:where(.main-content) button:where(:not(.nav-item), :not(.icon-button), :not(.card-main), :not(.back-link), :not(.text-button), :not(.tabs button), :not(.set-toggle)) {
+:where(.main-content) button:where(:not(.nav-item, .icon-button, .card-main, .back-link, .text-button, .tabs button, .set-toggle)) {
   height: 32px;
   padding: 0 14px;
   border-radius: var(--radius-sm);

@@ -26,7 +26,8 @@ export const SUPPORTED_IMAGE_EXTENSIONS: readonly string[] = [
   '.jpeg',
   '.png',
   '.avif',
-  '.tga'
+  '.tga',
+  '.webp'
 ]
 
 export type CaptureTimeSource = 'filename' | 'screenshot-index' | 'file-time' | 'unknown'
@@ -35,7 +36,7 @@ export type GameNameSource = 'app-manifest' | 'appinfo' | 'shortcut' | 'fallback
 
 export interface ScanProfile {
   readonly accountId: string
-  readonly steamId64: string
+  readonly steamId64: string | null
   readonly accountName: string | null
   readonly personaName: string | null
 }
@@ -43,7 +44,7 @@ export interface ScanProfile {
 export interface ScanGame {
   readonly gameKey: string
   readonly appId: string | null
-  readonly kind: GameKind
+  readonly kind: GameKind | 'image-folder'
   readonly name: string
   readonly nameSource: GameNameSource
   readonly installed: boolean
@@ -262,7 +263,7 @@ function parseFilenameCaptureTime(relativePath: string): string | null {
   return Number.isFinite(local.getTime()) ? local.toISOString() : null
 }
 
-function resolveCaptureTime(
+export function resolveCaptureTime(
   indexEntry: ScreenshotIndexEntry | undefined,
   mtimeMs: number,
   relativePath = ''

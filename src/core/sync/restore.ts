@@ -12,12 +12,12 @@
  */
 
 import { randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, renameSync, rmSync , statSync } from 'node:fs'
+import { existsSync, mkdirSync, renameSync, rmSync, statSync } from 'node:fs'
 import { stat } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { AppError } from '@shared/errors'
 import type { SqliteDatabase } from '../db/sqlite'
-import { isInsideRoot } from '../library/asset-paths'
+import { isInsideRoot, resolveExistingAssetPath } from '../library/asset-paths'
 import {
   hashExistingFile,
   managedRelativePath,
@@ -46,9 +46,15 @@ export interface RemoteRecordEntry {
   readonly recordKey: string
 }
 
+interface VersionedRecord {
+  readonly etag: string
+  readonly record: RemoteRecordEntry
+}
+
 export interface ListRemoteRecordsResult {
   readonly records: RemoteRecordEntry[]
   readonly scannedRecords: number
+  readonly versions: ReadonlyMap<string, VersionedRecord>
   readonly invalidRecords: number
   readonly errors: readonly string[]
 }
@@ -64,6 +70,50 @@ function extOf(objectKey: string): string {
   return dot >= 0 ? name.slice(dot) : ''
 }
 
+function parseRemoteRecord(
+  text: string | null, libraryId: string, device: string, recordKey: string
+): RemoteRecordEntry | { reason: string } {
+  if (!text) return { reason: '记录不可读' }
+  let value: unknown
+  try {
+    value = JSON.parse(text)
+  } catch {
+    return { reason: '记录不是合法 JSON' }
+  }
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return { reason: '记录不是对象' }
+  }
+  const raw = value as Record<string, unknown>
+  const recordId = String(raw.recordId ?? '')
+  const objectKey = String(raw.objectKey ?? '')
+  const sha256 = String(raw.sha256 ?? '')
+  const bytes = Number(raw.bytes)
+  const accountKey = String(raw.accountKey ?? '')
+  const gameKey = String(raw.gameKey ?? '')
+  const ext = extOf(objectKey).toLowerCase()
+  const safeKey = /^[a-z0-9][a-z0-9_-]{0,127}$/i
+
+  const validation = validateRecord(raw, { libraryId, recordId, objectKey, sha256, bytes })
+  if (!validation.ok) return validation
+  // 这些字段同时参与本机图库路径和说明文件路径。
+  if (!safeKey.test(accountKey) || !safeKey.test(gameKey) || !safeKey.test(recordId)
+    || segmentOf(recordKey) !== `${recordId}.json` || raw.deviceId !== device
+    || !/^[a-f0-9]{64}$/i.test(sha256) || !/^\.[a-z0-9]{1,10}$/.test(ext)
+    || !Number.isSafeInteger(bytes) || bytes < 0) {
+    return { reason: '备份标识、指纹或大小非法' }
+  }
+
+  return {
+    recordId, deviceId: device, accountKey, gameKey, sha256: sha256.toLowerCase(), bytes, ext, objectKey, recordKey,
+    gameName: typeof raw.gameName === 'string' ? raw.gameName : null,
+    originalFilename: String(raw.originalFilename),
+    width: typeof raw.width === 'number' ? raw.width : null,
+    height: typeof raw.height === 'number' ? raw.height : null,
+    capturedAt: typeof raw.capturedAt === 'string' ? raw.capturedAt : null,
+    captureTimeSource: typeof raw.captureTimeSource === 'string' ? raw.captureTimeSource : 'remote-record'
+  }
+}
+
 /**
  * 列出远端全部记录。
  * 按 `records/<device>/<月>/` 逐层 PROPFIND，避免依赖服务端是否支持 Depth:infinity。
@@ -74,18 +124,20 @@ export async function listRemoteRecords(
   options?: {
     readonly onProgress?: (scanned: number, valid: number) => void
     readonly shouldCancel?: () => boolean
+    readonly previousVersions?: ReadonlyMap<string, VersionedRecord>
   }
 ): Promise<ListRemoteRecordsResult> {
   const recordsRoot = `${libraryRootPath(libraryId)}/records`
   const records: RemoteRecordEntry[] = []
   const errors: string[] = []
+  const versions = new Map<string, VersionedRecord>()
   let scanned = 0
   let invalid = 0
 
   const deviceLevel = await client.list(recordsRoot)
   const deviceDirs = deviceLevel.hrefs
     .map((href) => segmentOf(href))
-    .filter((name) => name.length > 0 && name !== 'records')
+    .filter((name) => /^[a-z0-9][a-z0-9_-]{0,127}$/i.test(name) && name !== 'records')
 
   for (const device of deviceDirs) {
     if (options?.shouldCancel?.()) break
@@ -96,142 +148,107 @@ export async function listRemoteRecords(
 
     for (const month of monthDirs) {
       if (options?.shouldCancel?.()) break
-      const monthLevelList = await client.list(`${recordsRoot}/${device}/${month}`)
-      const files = monthLevelList.hrefs
-        .map((href) => segmentOf(href))
-        .filter((name) => name.endsWith('.json'))
+      const monthPath = `${recordsRoot}/${device}/${month}`
+      const isRecord = (name: string) => /^[a-z0-9][a-z0-9_-]{0,127}\.json$/i.test(name)
+      const versioned = options?.previousVersions
+        ? (await client.listEntries(monthPath)).filter(({ name, isDir }) => !isDir && isRecord(name))
+        : []
+      const files = versioned.length > 0 ? versioned : (await client.list(monthPath)).hrefs
+        .map((href) => ({ name: segmentOf(href), etag: undefined }))
+        .filter(({ name }) => isRecord(name))
 
-      for (const file of files) {
+      for (let offset = 0; offset < files.length; offset += 8) {
         if (options?.shouldCancel?.()) break
-        const recordKey = `${recordsRoot}/${device}/${month}/${file}`
-        scanned += 1
-        const text = await client.getText(recordKey)
-        if (!text) {
-          invalid += 1
-          errors.push(`记录不可读：${file}`)
-          continue
+        const batch = await Promise.all(files.slice(offset, offset + 8).map(async ({ name, etag }) => {
+          const key = `${monthPath}/${name}`
+          const previous = options?.previousVersions?.get(key)
+          const entry = previous && previous.etag === etag
+            ? previous.record
+            : parseRemoteRecord(await client.getText(key), libraryId, device, key)
+          return { key, etag, entry }
+        }))
+        for (const { key, etag, entry } of batch) {
+          scanned += 1
+          if ('reason' in entry) {
+            invalid += 1
+            if (errors.length < 20) errors.push(`${segmentOf(key)}：${entry.reason}`)
+          } else {
+            records.push(entry)
+            if (etag) versions.set(key, { etag, record: entry })
+          }
         }
-
-        let parsed: Record<string, unknown>
-        try {
-          parsed = JSON.parse(text) as Record<string, unknown>
-        } catch {
-          invalid += 1
-          errors.push(`记录不是合法 JSON：${file}`)
-          continue
-        }
-
-        const recordId = String(parsed['recordId'] ?? '')
-        const objectKey = String(parsed['objectKey'] ?? '')
-        const sha256 = String(parsed['sha256'] ?? '')
-        const bytes = Number(parsed['bytes'] ?? 0)
-
-        // 用记录自身的关键字段做一次结构校验（远端可能被第三方改动过）
-        const validation = validateRecord(parsed, {
-          libraryId,
-          recordId,
-          objectKey,
-          sha256,
-          bytes
-        })
-        if (!validation.ok) {
-          invalid += 1
-          errors.push(`记录校验失败（${file}）：${validation.reason}`)
-          continue
-        }
-
-        records.push({
-          recordId,
-          deviceId: String(parsed['deviceId'] ?? device),
-          accountKey: String(parsed['accountKey'] ?? ''),
-          gameKey: String(parsed['gameKey'] ?? ''),
-          gameName: typeof parsed['gameName'] === 'string' ? parsed['gameName'] : null,
-          originalFilename: String(parsed['originalFilename'] ?? ''),
-          sha256,
-          bytes,
-          ext: extOf(objectKey),
-          width: typeof parsed['width'] === 'number' ? parsed['width'] : null,
-          height: typeof parsed['height'] === 'number' ? parsed['height'] : null,
-          capturedAt: typeof parsed['capturedAt'] === 'string' ? parsed['capturedAt'] : null,
-          captureTimeSource:
-            typeof parsed['captureTimeSource'] === 'string' ? parsed['captureTimeSource'] : 'remote-record',
-          objectKey,
-          recordKey
-        })
         options?.onProgress?.(scanned, records.length)
       }
     }
   }
 
-  return { records, scannedRecords: scanned, invalidRecords: invalid, errors: errors.slice(0, 20) }
+  return { records, versions, scannedRecords: scanned, invalidRecords: invalid, errors }
 }
 
-export interface RestoreGamePlan {
-  readonly gameKey: string
-  readonly gameName: string
-  readonly assets: number
-  readonly bytes: number
-  readonly alreadyLocal: number
-}
-
-/** 按游戏汇总可恢复内容；已在本机图库中的资产单独计数。 */
-export function planRestoreGames(
+export async function inspectRestoreRecords(
   db: SqliteDatabase,
-  records: readonly RemoteRecordEntry[],
-  libraryRoot: string
-): RestoreGamePlan[] {
-  const root = resolve(libraryRoot)
-  // "本机已有"包含两种情况：图库里有受管副本，或者 Steam 来源里就存在这张原图。
-  // 只看图库会导致「从备份取回」把 Steam 里明明还在的图重新下载一遍。
-  const hasLocal = db.prepare(
-    `SELECT 1 AS ok FROM assets a
+  records: readonly RemoteRecordEntry[]
+) {
+  const localPaths = db.prepare(
+    `SELECT s.root_path AS root, sf.relative_path AS relativePath, sf.mtime_ms AS mtimeMs
+       FROM assets a JOIN source_files sf ON sf.asset_id = a.asset_id AND sf.present = 1
+       JOIN sources s ON s.source_id = sf.source_id
       WHERE a.account_key = ? AND a.game_key = ? AND a.sha256 = ?
-        AND (
-          EXISTS (
-            SELECT 1 FROM local_copies lc
-             WHERE lc.asset_id = a.asset_id AND lc.present = 1 AND lc.library_root = ?
-          )
-          OR EXISTS (
-            SELECT 1 FROM source_files sf
-             WHERE sf.asset_id = a.asset_id AND sf.present = 1
-          )
-        )
-      LIMIT 1`
+      UNION ALL
+     SELECT lc.library_root, lc.relative_path, NULL
+       FROM assets a JOIN local_copies lc ON lc.asset_id = a.asset_id AND lc.present = 1
+      WHERE a.account_key = ? AND a.game_key = ? AND a.sha256 = ?`
   )
-
   const seen = new Set<string>()
-  const byGame = new Map<string, { gameName: string; assets: number; bytes: number; alreadyLocal: number }>()
-
-  for (const record of records) {
-    const logicalKey = `${record.accountKey}|${record.gameKey}|${record.sha256}`
-    if (seen.has(logicalKey)) {
-      continue
-    }
-    seen.add(logicalKey)
-
-    const entry = byGame.get(record.gameKey) ?? {
-      gameName: record.gameName ?? record.gameKey,
-      assets: 0,
-      bytes: 0,
-      alreadyLocal: 0
-    }
-    entry.assets += 1
-    entry.bytes += record.bytes
-    if (hasLocal.get(record.accountKey, record.gameKey, record.sha256, root)) {
-      entry.alreadyLocal += 1
-    }
-    byGame.set(record.gameKey, entry)
+  const distinct = records.filter((record) => {
+    const key = JSON.stringify([record.accountKey, record.gameKey, record.sha256])
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
+  const found = new Set<RemoteRecordEntry>()
+  for (let offset = 0; offset < distinct.length; offset += 16) {
+    await Promise.all(distinct.slice(offset, offset + 16).map(async (record) => {
+      const key = [record.accountKey, record.gameKey, record.sha256]
+      const paths = localPaths.all(...key, ...key) as { root: string; relativePath: string; mtimeMs: number | null }[]
+      for (const path of paths) {
+        try {
+          const file = await resolveExistingAssetPath(path.root, path.relativePath)
+          const info = await stat(file)
+          if (!info.isFile() || info.size !== record.bytes) continue
+          if (path.mtimeMs !== null && Math.abs(info.mtimeMs - path.mtimeMs) >= 1
+            && await hashExistingFile(file) !== record.sha256) continue
+          found.add(record)
+          break
+        } catch {
+          // 旧索引可能还指向已移除的来源，继续检查其它本机副本。
+        }
+      }
+    }))
   }
 
-  return [...byGame.entries()]
-    .map(([gameKey, value]) => ({
-      gameKey,
-      gameName: value.gameName,
-      assets: value.assets,
-      bytes: value.bytes,
-      alreadyLocal: value.alreadyLocal
-    }))
-    .sort((a, b) => b.assets - a.assets)
+  const missing: RemoteRecordEntry[] = []
+  const byGame = new Map<string, {
+    gameKey: string; gameName: string; assets: number; bytes: number; alreadyLocal: number; missingBytes: number
+  }>()
+
+  for (const record of distinct) {
+    const game = byGame.get(record.gameKey) ?? {
+      gameKey: record.gameKey, gameName: record.gameName ?? record.gameKey,
+      assets: 0, bytes: 0, alreadyLocal: 0, missingBytes: 0
+    }
+    game.assets += 1
+    game.bytes += record.bytes
+    if (found.has(record)) {
+      game.alreadyLocal += 1
+    } else {
+      game.missingBytes += record.bytes
+      missing.push(record)
+    }
+    byGame.set(record.gameKey, game)
+  }
+
+  return { games: [...byGame.values()].sort((a, b) => b.assets - a.assets), missing }
 }
 
 export interface RestoreProgress {
@@ -280,7 +297,7 @@ function upsertGame(
   input: { gameKey: string; gameName: string | null; now: string }
 ): void {
   const appId = input.gameKey.startsWith('steam-') ? input.gameKey.slice('steam-'.length) : null
-  const kind = input.gameKey.startsWith('shortcut-') ? 'shortcut' : 'steam'
+  const kind = input.gameKey.startsWith('folder-') ? 'image-folder' : input.gameKey.startsWith('shortcut-') ? 'shortcut' : 'steam'
   db.prepare(
     `INSERT INTO games (game_key, app_id, kind, name, name_source, installed, updated_at)
      VALUES (?, ?, ?, ?, 'remote-record', 0, ?)

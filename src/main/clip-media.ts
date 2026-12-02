@@ -13,8 +13,8 @@ function parseRange(value: string, size: number): { start: number; end: number }
   return start < size && start <= end ? { start, end } : null
 }
 
-/** Chromium 需要真实的 206 响应才能在大文件尚未加载时跳转。 */
-export async function clipVideoResponse(file: string, request: Request): Promise<Response> {
+/** 返回支持取消和范围请求的本机文件流。 */
+export async function fileStreamResponse(file: string, request: Request, contentType = 'video/mp4'): Promise<Response> {
   if (request.method !== 'GET' && request.method !== 'HEAD') {
     return new Response(null, { status: 405, headers: { Allow: 'GET, HEAD' } })
   }
@@ -24,7 +24,7 @@ export async function clipVideoResponse(file: string, request: Request): Promise
     const { size } = await handle.stat()
     const rangeHeader = request.headers.get('range')
     const range = rangeHeader ? parseRange(rangeHeader, size) : null
-    const headers = new Headers({ 'Content-Type': 'video/mp4', 'Accept-Ranges': 'bytes' })
+    const headers = new Headers({ 'Content-Type': contentType, 'Accept-Ranges': 'bytes' })
     if (rangeHeader && !range) {
       headers.set('Content-Range', `bytes */${size}`)
       return new Response(null, { status: 416, headers })

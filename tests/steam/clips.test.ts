@@ -2,7 +2,7 @@ import { mkdtemp, mkdir, realpath, rm, symlink, unlink, writeFile } from 'node:f
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { clipFragmentStream, readClipSession, scanClipFolders, selectClipTracks, steamClipsDirectory } from '@core/steam/clips'
+import { clipFragmentStream, readClipSession, scanClipFolders, selectClipTracks, selectClipWindow, steamClipsDirectory } from '@core/steam/clips'
 import { formatMediaTime, mediaRange, parseMediaTime } from '@shared/steam-clip'
 
 const MPD = '<MPD type="static" mediaPresentationDuration="PT1M2.5S"><Period start="PT28M10.517S"><AdaptationSet contentType="audio"></AdaptationSet></Period></MPD>'
@@ -136,6 +136,11 @@ describe('Steam 后台录像的保留区间', () => {
     })
     expect(() => selectClipTracks(session, { startSeconds: 7, endSeconds: 12.1 })).toThrow()
     expect(() => selectClipTracks(session, { startSeconds: 8, endSeconds: 7 })).toThrow()
+    const aligned = selectClipWindow(session, 6, 9, false)
+    expect(aligned).toEqual({ start: 732, duration: 3, tracks: [
+      ['init-stream0.m4s', 'chunk-stream0-00245.m4s', 'chunk-stream0-00246.m4s'],
+      ['init-stream1.m4s', 'chunk-stream1-00245.m4s', 'chunk-stream1-00246.m4s']
+    ] })
   })
 
   it('区分正在录制和分片缺失', async () => {

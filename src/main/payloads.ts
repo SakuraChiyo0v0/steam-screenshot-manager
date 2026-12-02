@@ -116,6 +116,19 @@ export function parseListGames(value: unknown): ListGamesPayload {
   }
 }
 
+function optionalCalendarDay(value: unknown): Date | undefined {
+  if (value === undefined) return undefined
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    throw new AppError('IPC_INVALID_INPUT', '拍摄日期格式不正确')
+  }
+  const date = new Date(`${value}T00:00:00`)
+  const [year, month, day] = value.split('-').map(Number)
+  if (date.getFullYear() !== year || date.getMonth() + 1 !== month || date.getDate() !== day) {
+    throw new AppError('IPC_INVALID_INPUT', '拍摄日期无效')
+  }
+  return date
+}
+
 export function parseListAssets(value: unknown): ListAssetsPayload {
   if (value === undefined || value === null) {
     return {}
@@ -127,6 +140,10 @@ export function parseListAssets(value: unknown): ListAssetsPayload {
   const installed = optionalBoolean(payload['installed'], '安装状态')
   const query = optionalString(payload['query'], '搜索词')
   const cursor = optionalString(payload['cursor'], '游标')
+  const from = optionalCalendarDay(payload.capturedFrom)
+  const to = optionalCalendarDay(payload.capturedTo)
+  if (from && to && from > to) throw new AppError('IPC_INVALID_INPUT', '开始日期不能晚于结束日期')
+  if (to) to.setHours(24, 0, 0, 0)
 
   let sort: AssetSortType | undefined
   if (payload['sort'] !== undefined) {
@@ -152,6 +169,8 @@ export function parseListAssets(value: unknown): ListAssetsPayload {
     ...(installed === undefined ? {} : { installed }),
     ...(query === undefined ? {} : { query }),
     ...(cursor === undefined ? {} : { cursor }),
+    ...(from ? { capturedFrom: from.toISOString() } : {}),
+    ...(to ? { capturedTo: to.toISOString() } : {}),
     ...(sort === undefined ? {} : { sort }),
     ...(limit === undefined ? {} : { limit })
   }
@@ -309,11 +328,12 @@ export function parseUploadStart(value: unknown): { forceRetry?: boolean } {
   return forceRetry === true ? { forceRetry: true } : {}
 }
 
-export function parseRestoreStart(value: unknown): { gameKeys?: string[] } {
+export function parseRestoreStart(value: unknown): { gameKeys?: string[]; remoteId?: string } {
   if (value === undefined || value === null) {
     return {}
   }
   const payload = asObject(value, '恢复参数')
   const gameKeys = optionalStringArray(payload['gameKeys'], '游戏列表')
-  return gameKeys === undefined ? {} : { gameKeys }
+  const remoteId = payload.remoteId == null ? undefined : requireUuid(payload.remoteId, '备份地址')
+  return { gameKeys, remoteId }
 }

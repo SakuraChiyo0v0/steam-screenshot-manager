@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { migrate } from '@core/db/migrations'
 import type { SqliteDatabase } from '@core/db/sqlite'
-import { planRestoreGames, restoreAssets, type RemoteRecordEntry } from '@core/sync/restore'
+import { inspectRestoreRecords, restoreAssets, type RemoteRecordEntry } from '@core/sync/restore'
 import type { DavClient } from '@core/sync/webdav'
 import { createMemoryDatabase } from '../helpers/database'
 
@@ -106,12 +106,12 @@ afterEach(() => {
 })
 
 describe('恢复计划', () => {
-  it('按游戏汇总，同指纹多条记录只算一个资产', () => {
+  it('按游戏汇总，同指纹多条记录只算一个资产', async () => {
     const a = putRemoteObject('a.jpg', 'content-a')
     const b = putRemoteObject('b.jpg', 'content-b')
     const records = [toRecord(a, 1), toRecord(a, 2), toRecord(b, 3)]
 
-    const plan = planRestoreGames(db, records, libraryRoot)
+    const { games: plan } = await inspectRestoreRecords(db, records)
 
     expect(plan).toHaveLength(1)
     expect(plan[0]!.assets).toBe(2)
@@ -129,12 +129,27 @@ describe('恢复计划', () => {
       records
     })
 
-    const plan = planRestoreGames(db, records, libraryRoot)
+    const { games: plan } = await inspectRestoreRecords(db, records)
     expect(plan[0]!.alreadyLocal).toBe(1)
   })
 })
 
 describe('恢复执行', () => {
+  it('只下载缺图，发现索引中仍标为本机存在的文件已被移走', async () => {
+    const a = putRemoteObject('a.jpg', 'content-a')
+    const b = putRemoteObject('b.jpg', 'content-b')
+    const entries = [toRecord(a, 1), toRecord(b, 2)]
+    const restored = await restoreAssets(db, { libraryRoot, libraryId: LIBRARY_ID, client: fakeClient(), records: entries })
+    expect(restored.restored).toBe(2)
+    rmSync(join(libraryRoot, 'originals', ACCOUNT_KEY, GAME_KEY, `${a.sha256}.jpg`))
+    const { games, missing } = await inspectRestoreRecords(db, entries)
+    expect(missing.map((entry) => entry.sha256)).toEqual([a.sha256])
+    expect(games[0]).toMatchObject({ assets: 2, alreadyLocal: 1, missingBytes: a.bytes })
+    const counter = { downloads: 0 }
+    await restoreAssets(db, { libraryRoot, libraryId: LIBRARY_ID, client: fakeClient({ counter }), records: missing })
+    expect(counter.downloads).toBe(1)
+  })
+
   it('恢复写入受管副本、资产行与说明文件', async () => {
     const a = putRemoteObject('a.jpg', 'content-a')
     const result = await restoreAssets(db, {

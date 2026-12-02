@@ -21,6 +21,7 @@ import { cancelScan, startScan, getScanStatus } from './scan-job'
 import { cancelUpload, getUploadStatus, remoteTargets, runUpload } from './sync-job'
 import { cancelRestore, getRestoreStatus, runRestore, scanRemoteCatalog } from './restore-job'
 import {
+  cancelSteamScreenshotRestore,
   getSteamScreenshotTargets,
   previewSteamScreenshotRestore,
   runSteamScreenshotRestore
@@ -43,6 +44,7 @@ export interface SyncAllResult {
   readonly pulled: number
   /** 写回 Steam 的张数；-1 表示跳过 */
   readonly writtenBack: number
+  readonly cancelled: boolean
   readonly steps: readonly SyncStepResult[]
 }
 
@@ -61,10 +63,27 @@ function steamRunning(): boolean {
   }
 }
 
+let stopRequested = false
+let cancelActive: (() => unknown) | undefined
 let background: { running: boolean; last: SyncAllResult | null; error: string | null } = {
   running: false,
   last: null,
   error: null
+}
+
+export function cancelSyncAll(): void {
+  if (!background.running) return
+  stopRequested = true
+  cancelActive?.()
+}
+
+async function syncStage<T>(action: () => Promise<T>, cancel: () => unknown): Promise<T> {
+  cancelActive = cancel
+  try {
+    return await action()
+  } finally {
+    cancelActive = undefined
+  }
 }
 
 /**
@@ -80,14 +99,16 @@ const STALL_LIMIT_MS = 3 * 60 * 1000
 function makeWatchdog(): { check: () => boolean; stop: () => void } {
   let lastSignature = ''
   let lastChangeAt = Date.now()
+  let stalled = false
   const timer = setInterval(() => {
+    if (stopRequested) return
     const scan = getScanStatus()
     const upload = getUploadStatus()
     const restore = getRestoreStatus()
     const signature = [
-      scan.running ? `s:${scan.processed}` : 's:-',
-      upload.running ? `u:${upload.processed}` : 'u:-',
-      restore.running ? `r:${restore.processed}` : 'r:-'
+      scan.running ? `s:${scan.startedAt}:${scan.processed}` : 's:-',
+      upload.running ? `u:${upload.startedAt}:${upload.processed}` : 'u:-',
+      restore.running ? `r:${restore.startedAt}:${restore.phase}:${restore.processed}` : 'r:-'
     ].join('|')
     if (signature !== lastSignature) {
       lastSignature = signature
@@ -95,14 +116,14 @@ function makeWatchdog(): { check: () => boolean; stop: () => void } {
       return
     }
     if (Date.now() - lastChangeAt < STALL_LIMIT_MS) return
-    // 卡住：把还在跑的任务都请求停止，交给上层如实报告
-    if (scan.running) cancelScan()
-    if (upload.running) cancelUpload()
-    if (restore.running) cancelRestore()
+    if (scan.running || upload.running || restore.running) {
+      stalled = true
+      cancelSyncAll()
+    }
   }, 10_000)
   timer.unref?.()
   return {
-    check: () => Date.now() - lastChangeAt >= STALL_LIMIT_MS,
+    check: () => stalled,
     stop: () => clearInterval(timer)
   }
 }
@@ -111,7 +132,8 @@ export function startSyncAll(): { started: boolean; error?: string } {
   if (background.running) {
     return { started: false, error: '同步已经在跑了' }
   }
-  background = { ...background, running: true, error: null }
+  stopRequested = false
+  background = { running: true, last: null, error: null }
   void (async () => {
     const watchdog = makeWatchdog()
     try {
@@ -120,16 +142,8 @@ export function startSyncAll(): { started: boolean; error?: string } {
       const stalled = watchdog.check()
       background = {
         running: false,
-        last: {
-          ...result,
-          steps: stalled
-            ? [
-                ...result.steps,
-                { step: 'push', ok: false, count: 0, detail: '有几步长时间没有进展，已停止；检查网络或备份盘是否掉线' }
-              ]
-            : result.steps
-        },
-        error: null
+        last: result,
+        error: stalled ? '长时间没有进展，已停止。请检查网络或备份盘。' : null
       }
     } catch (error) {
       background = {
@@ -168,7 +182,7 @@ function cleanupRedundantCopies(): number {
          JOIN assets a ON a.asset_id = lc.asset_id
          JOIN source_files sf ON sf.asset_id = a.asset_id AND sf.present = 1
          JOIN sources s ON s.source_id = sf.source_id
-        WHERE lc.library_root = ?
+        WHERE lc.library_root = ? AND s.kind <> 'image-folder'
         GROUP BY lc.local_copy_id`
     )
     .all(libraryRoot) as {
@@ -220,109 +234,102 @@ async function runSyncAll(): Promise<SyncAllResult> {
 
   const { database } = getAppContext()
   const sources = listSources(database.db)
-  if (sources.length === 0) {
-    throw new AppError('IPC_INVALID_INPUT', '还没有登记 Steam 来源')
-  }
   const targets = remoteTargets().filter((target) => target.connected)
   if (targets.length === 0) {
     throw new AppError('IPC_INVALID_INPUT', '还没有可用的备份地址')
   }
 
   const steps: SyncStepResult[] = []
+  let scannedSources = 0
+  let failedSources = 0
+  let backedUp = 0
+  let failed = 0
+  let pulled = 0
+  let writtenBack = -1
+  const finish = (): SyncAllResult => ({
+    sources: scannedSources, targets: targets.length, backedUp, failed, pulled, writtenBack,
+    cancelled: stopRequested, steps
+  })
 
   // ---- 1) 推：扫描 → 上传 ----
-  let failedSources = 0
   for (const source of sources) {
     try {
-      await startScan({ sourceId: source.sourceId, accountIds: [] })
+      const result = await syncStage(() => startScan({ sourceId: source.sourceId, accountIds: [] }), cancelScan)
+      if (result.cancelled) stopRequested = true
+      else if (result.failures === 0) scannedSources += 1
+      else failedSources += 1
     } catch {
       failedSources += 1
     }
+    if (stopRequested) return finish()
   }
-  let backedUp = 0
-  let failed = 0
   try {
-    const summary = await runUpload({})
+    const summary = await syncStage(() => runUpload({}), cancelUpload)
+    if (summary.cancelled) stopRequested = true
     backedUp = summary.verified
-    failed = summary.failed + (summary.unavailableTargets?.length ?? 0)
+    failed = summary.failed + (summary.unavailableTargets?.length ?? 0) + failedSources
     steps.push({
       step: 'push',
       ok: failed === 0,
       count: backedUp,
       detail:
-        failed === 0
+        summary.cancelled ? `已停止推送，完成 ${backedUp} 张`
+          : failed === 0
           ? `已推到 ${targets.length} 个备份地址`
-          : `有 ${failed} 项没推成功：${(summary.unavailableTargets ?? []).join('、') || '看任务条'}`
+          : `有 ${failed} 项未完成${failedSources > 0 ? `（${failedSources} 个来源扫描失败）` : ''}，${(summary.unavailableTargets ?? []).join('、') || '详情见任务条'}`
     })
   } catch (error) {
     steps.push({ step: 'push', ok: false, count: 0, detail: error instanceof Error ? error.message : String(error) })
   }
 
-  // ---- 2) 收：备份有、本机没有的取回来 ----
-  let pulled = 0
-  try {
-    const counts = database.db
-      .prepare(
-        `SELECT (SELECT COUNT(*) FROM assets) AS assets,
-                (SELECT COUNT(*) FROM remote_objects WHERE remote_id = ? AND publish_status = 'verified') AS verified`
-      )
-      .get(targets[0]!.remoteId) as { assets: number; verified: number }
-    if (counts.verified >= counts.assets) {
-      // 备份里有的本机都有：再扫一遍远端清单纯属浪费（几千次网络读取）
-      steps.push({ step: 'pull', ok: true, count: 0, detail: '备份与本机数量一致，无需取回' })
-      throw { skipPull: true }
+  if (stopRequested) return finish()
+
+  // ---- 2) 收：逐个核对备份清单 ----
+  let remaining = 200
+  const details: string[] = []
+  let pullOk = true
+  for (const target of targets) {
+    try {
+      const catalog = await syncStage(() => scanRemoteCatalog(target.remoteId), cancelRestore)
+      if (stopRequested) break
+      const missing = catalog.games.reduce((sum, game) => sum + game.assets - game.alreadyLocal, 0)
+      if (catalog.invalidRecords) {
+        pullOk = false
+        details.push(`${target.baseUrl} 有 ${catalog.invalidRecords} 份清单记录不可读`)
+      }
+      if (missing === 0) continue
+      if (missing > remaining) {
+        details.push(`${target.baseUrl} 待取回 ${missing} 张，可在「从备份取回」中选择`)
+        continue
+      }
+      const result = await syncStage(() => runRestore({ remoteId: target.remoteId, autoLimit: remaining }), cancelRestore)
+      if (result.cancelled) stopRequested = true
+      pulled += result.restored
+      remaining -= result.total
+      if (result.failed > 0 || result.abortedByAuth) {
+        pullOk = false
+        details.push(`${target.baseUrl} 取回未完成（失败 ${result.failed} 张）`)
+      }
+    } catch (error) {
+      if (error instanceof AppError && error.code === 'JOB_CANCELLED') stopRequested = true
+      else {
+        pullOk = false
+        details.push(`${target.baseUrl}：${error instanceof Error ? error.message : String(error)}`)
+      }
     }
-    const catalog = await scanRemoteCatalog()
-    // 只取「备份里有、本机没有」的那部分：本机已经有的游戏不进入恢复计划，
-    // 否则会为了核对哈希把几千张图重新下载一遍（点一次同步要跑十几分钟，纯浪费）。
-    const missing = catalog.games.filter((game) => game.assets > game.alreadyLocal)
-    const gameKeys = missing.map((game) => game.gameKey)
-    const missingCount = missing.reduce((sum, game) => sum + (game.assets - game.alreadyLocal), 0)
-    if (catalog.games.length === 0) {
-      steps.push({ step: 'pull', ok: true, count: 0, detail: '备份里还没有可取的截图' })
-    } else if (gameKeys.length === 0) {
-      steps.push({
-        step: 'pull',
-        ok: true,
-        count: 0,
-        detail: `备份里的 ${catalog.games.length} 款游戏本机都已有，无需取回`
-      })
-    } else if (missingCount > 200) {
-      // 一次要下几百上千张时不要"偷偷"开始：先告诉用户，让他决定
-      steps.push({
-        step: 'pull',
-        ok: true,
-        count: 0,
-        detail: `备份里比本机多 ${missingCount} 张，已跳过自动取回（避免长时间下载）；需要时点「从备份取回」`
-      })
-    } else {
-      const result = await runRestore({ gameKeys })
-      pulled = result.restored
-      steps.push({
-        step: 'pull',
-        ok: result.failed === 0,
-        count: result.restored,
-        detail:
-          result.restored === 0
-            ? '备份里没有本机缺的截图'
-            : `取回 ${result.restored} 张（本机缺 ${missingCount} 张，跳过 ${result.skipped}）`
-      })
-    }
-  } catch (error) {
-    if ((error as { skipPull?: boolean }).skipPull) {
-      // 已经写过结论，无需再报错
-    } else {
-      steps.push({
-        step: 'pull',
-        ok: false,
-        count: 0,
-        detail: error instanceof Error ? error.message : String(error)
-      })
-    }
+    if (stopRequested) break
   }
+  if (stopRequested) details.push('已停止取回')
+  steps.push({
+    step: 'pull',
+    ok: pullOk,
+    count: pulled,
+    detail: [pulled > 0 ? `已取回 ${pulled} 张` : '', ...details].filter(Boolean).join('；') || '备份里没有缺图'
+  })
+
+  if (stopRequested) return finish()
 
   // ---- 3) 写回：本机有、Steam 里缺的 ----
-  let writtenBack = -1
   try {
     const candidates = getSteamScreenshotTargets()
     if (candidates.length === 0) {
@@ -364,23 +371,22 @@ async function runSyncAll(): Promise<SyncAllResult> {
           .prepare(
             `SELECT DISTINCT a.game_key AS gameKey
                FROM assets a
-               JOIN local_copies lc ON lc.asset_id = a.asset_id AND lc.present = 1 AND lc.library_root = ?`
+               JOIN local_copies lc ON lc.asset_id = a.asset_id AND lc.present = 1 AND lc.library_root = ?
+              WHERE a.account_key = ?`
           )
-          .all(settings.libraryRoot ?? '') as { gameKey: string }[]
+          .all(settings.libraryRoot ?? '', `steam-${accountId}`) as { gameKey: string }[]
         const gameKeys = localGames.map((row) => String(row.gameKey))
-        const preview = await previewSteamScreenshotRestore({ targetId: target.id, accountId, gameKeys })
-        if (preview.added === 0) {
-          steps.push({ step: 'writeback', ok: true, count: 0, detail: 'Steam 里已经是最新的，不用写回' })
-          writtenBack = 0
+        if (gameKeys.length === 0) {
+          steps.push({ step: 'writeback', ok: true, count: 0, detail: '本机图库里没有需要写回此 Steam 账号的截图' })
         } else {
-          const result = await runSteamScreenshotRestore(preview.planId)
-          writtenBack = result.restored
-          steps.push({
-            step: 'writeback',
-            ok: true,
-            count: result.restored,
-            detail: `写回 Steam ${result.restored} 张`
-          })
+          const preview = await previewSteamScreenshotRestore({ targetId: target.id, accountId, gameKeys })
+          if (stopRequested) return finish()
+          const result = preview.added > 0
+            ? await syncStage(() => runSteamScreenshotRestore(preview.planId), cancelSteamScreenshotRestore)
+            : null
+          writtenBack = result?.restored ?? 0
+          if (result?.cancelled) stopRequested = true
+          steps.push({ step: 'writeback', ok: true, count: writtenBack, detail: `写回 Steam ${writtenBack} 张` })
         }
       }
     }
@@ -390,19 +396,23 @@ async function runSyncAll(): Promise<SyncAllResult> {
 
   // 写回 Steam 之后，内部分缓存里的原图已经"搬进" Steam 来源目录了：
   // 重新扫一次来源让索引认得它们，然后把这些临时副本删掉，别让它长期占着用户数据目录。
-  if ((writtenBack ?? 0) > 0) {
+  if (stopRequested) return finish()
+  if (writtenBack > 0) {
     try {
-      for (const source of sources) {
-        await startScan({ sourceId: source.sourceId, accountIds: [] }).catch(() => undefined)
+      for (const source of sources.filter((item) => item.kind !== 'image-folder')) {
+        const result = await syncStage(() => startScan({ sourceId: source.sourceId, accountIds: [] }), cancelScan)
+          .catch(() => undefined)
+        if (result?.cancelled || stopRequested) {
+          stopRequested = true
+          return finish()
+        }
       }
       const cleaned = cleanupRedundantCopies()
       if (cleaned > 0) {
-        steps.push({
-          step: 'writeback',
-          ok: true,
-          count: writtenBack ?? 0,
-          detail: `写回 Steam ${writtenBack} 张；已清理临时副本 ${cleaned} 份`
-        })
+        const step = steps.findIndex(({ step }) => step === 'writeback')
+        if (step >= 0) {
+          steps[step] = { step: 'writeback', ok: true, count: writtenBack, detail: `写回 Steam ${writtenBack} 张，清理临时副本 ${cleaned} 份` }
+        }
       }
     } catch {
       // 清理失败不影响主流程
@@ -416,13 +426,5 @@ async function runSyncAll(): Promise<SyncAllResult> {
     // 忽略
   }
 
-  return {
-    sources: sources.length - failedSources,
-    targets: targets.length,
-    backedUp,
-    failed,
-    pulled,
-    writtenBack,
-    steps
-  }
+  return finish()
 }

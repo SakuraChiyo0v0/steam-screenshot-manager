@@ -4,7 +4,7 @@ import type { SqliteDatabase } from '@core/db/sqlite'
 import { insertSource, writeScanOutcome } from '@core/library/index-writer'
 import {
   decodeCursor,
-  findAssetLocation,
+  findAssetLocations,
   getAsset,
   libraryStats,
   listAccounts,
@@ -221,7 +221,7 @@ describe('资产查询', () => {
 
   it('主进程内部可按资产定位来源根与相对路径', () => {
     const asset = listAssets(db, { gameKey: 'steam-438100' }).items[0]!
-    const location = findAssetLocation(db, asset.assetId)!
+    const location = findAssetLocations(db, asset.assetId)[0]!
 
     expect(location.rootPath).toBe(ROOT)
     expect(location.relativePath).toBe('438100/screenshots/a.jpg')

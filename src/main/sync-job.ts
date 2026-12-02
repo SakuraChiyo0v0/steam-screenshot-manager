@@ -140,9 +140,9 @@ async function buildStore(row: RemoteRow): Promise<RemoteClient> {
 /** 上传与恢复共用的入口：取当前已连接的远端（WebDAV 或文件夹）。 */
 export async function openRemote(
   remoteId?: string
-): Promise<{ store: RemoteClient; remoteId: string; libraryId: string }> {
+): Promise<{ store: RemoteClient; remoteId: string; libraryId: string; kind: RemoteKind }> {
   const row = requireRemote(remoteId)
-  return { store: await buildStore(row), remoteId: row.remoteId, libraryId: row.libraryId }
+  return { store: await buildStore(row), remoteId: row.remoteId, libraryId: row.libraryId, kind: row.kind }
 }
 
 /**

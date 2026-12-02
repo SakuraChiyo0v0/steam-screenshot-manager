@@ -43,11 +43,10 @@ import type {
   JobSummaryDto,
   RemoteBrowseDto,
   RemoteTargetDto,
-  SyncAllResultDto,
+  SyncAllStatusDto,
   SyncSummaryDto,
   RemoteKind,
   RegisteredSourceDto,
-  ScanProgressDto,
   ScanStatusDto,
   ScanSummaryDto,
   Settings
@@ -112,6 +111,7 @@ export const IPC_CHANNELS = {
   syncTargets: 'sync:targets',
   /** 一键同步：扫描来源 + 备份到全部地址（后台跑，立即返回） */
   syncAll: 'sync:all',
+  syncAllCancel: 'sync:allCancel',
   /** 上一轮一键同步的结果 */
   syncAllState: 'sync:allState',
   /** 统一任务视图：四个任务的状态与取消 */
@@ -193,6 +193,7 @@ export const EXPOSED_METHODS = [
   'getSyncSummary',
   'listRemoteTargets',
   'syncAll',
+  'cancelSyncAll',
   'getSyncAllState',
   'listJobs',
   'cancelJob',
@@ -285,6 +286,7 @@ export const METHOD_TO_CHANNEL: Readonly<Record<ExposedMethod, IpcChannel>> = {
   getSyncSummary: IPC_CHANNELS.syncSummary,
   listRemoteTargets: IPC_CHANNELS.syncTargets,
   syncAll: IPC_CHANNELS.syncAll,
+  cancelSyncAll: IPC_CHANNELS.syncAllCancel,
   getSyncAllState: IPC_CHANNELS.syncAllState,
   listJobs: IPC_CHANNELS.jobsList,
   cancelJob: IPC_CHANNELS.jobsCancel,
@@ -322,6 +324,8 @@ export interface ListGamesPayload {
 }
 
 export interface ListAssetsPayload {
+  readonly capturedFrom?: string
+  readonly capturedTo?: string
   readonly gameKey?: string | null
   readonly accountKey?: string | null
   readonly installed?: boolean | null
@@ -389,6 +393,7 @@ export interface PreviewReadyPayload {
 }
 
 export interface RestoreStartPayload {
+  readonly remoteId?: string
   /** 只恢复这些游戏；为空表示全部 */
   readonly gameKeys?: readonly string[]
 }
@@ -430,7 +435,7 @@ export interface RendererApi {
   discoverSources(): Promise<IpcResult<DiscoveredRootDto[]>>
   listSources(): Promise<IpcResult<RegisteredSourceDto[]>>
   /** 打开目录选择（可多选）并登记来源；也可以直接传一组目录 */
-  addSource(payload?: { readonly paths?: readonly string[] }): Promise<IpcResult<RegisteredSourceDto[]>>
+  addSource(payload?: { readonly paths?: readonly string[]; readonly kind?: 'image-folder' }): Promise<IpcResult<RegisteredSourceDto[]>>
   removeSource(payload: RemoveSourcePayload): Promise<IpcResult<RegisteredSourceDto[]>>
 
   startScan(payload: ScanStartPayload): Promise<IpcResult<ScanSummaryDto>>
@@ -467,8 +472,9 @@ export interface RendererApi {
   listRemoteTargets(): Promise<IpcResult<RemoteTargetDto[]>>
   /** 一键同步：后台开始跑，立即返回（进度看任务条） */
   syncAll(): Promise<IpcResult<{ started: boolean; error?: string }>>
-  /** 上一轮同步结果；还没跑过返回 null */
-  getSyncAllState(): Promise<IpcResult<SyncAllResultDto | null>>
+  /** 当前运行状态和最近一次同步结果 */
+  getSyncAllState(): Promise<IpcResult<SyncAllStatusDto>>
+  cancelSyncAll(): Promise<IpcResult<null>>
   /** 统一任务视图 */
   listJobs(): Promise<IpcResult<JobSummaryDto[]>>
   cancelJob(payload: { readonly id: string }): Promise<IpcResult<JobSummaryDto[]>>
@@ -479,13 +485,13 @@ export interface RendererApi {
   cancelUpload(): Promise<IpcResult<UploadStatusDto>>
   getUploadStatus(): Promise<IpcResult<UploadStatusDto>>
 
-  scanRemoteCatalog(): Promise<IpcResult<RemoteCatalogDto>>
+  scanRemoteCatalog(payload?: { readonly remoteId: string }): Promise<IpcResult<RemoteCatalogDto>>
   startRestore(payload?: RestoreStartPayload): Promise<IpcResult<RestoreSummaryDto>>
   cancelRestore(): Promise<IpcResult<RestoreStatusDto>>
   getRestoreStatus(): Promise<IpcResult<RestoreStatusDto>>
 
   /** 订阅进度事件；同一时刻只保留一个监听器 */
-  onScanProgress(listener: (progress: ScanProgressDto) => void): void
+  onScanProgress(listener: (progress: ScanStatusDto) => void): void
   offScanProgress(): void
   onArchiveProgress(listener: (status: ArchiveStatusDto) => void): void
   offArchiveProgress(): void

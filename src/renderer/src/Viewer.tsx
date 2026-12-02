@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import {
   ArrowLeftIcon,
   CaretLeftIcon,
   CaretRightIcon,
   InfoIcon,
   DownloadSimpleIcon,
+  CopyIcon,
   ArrowsOutSimpleIcon,
   WarningCircleIcon,
   ArrowClockwiseIcon
@@ -32,17 +33,35 @@ const FILMSTRIP_WINDOW = 30
 
 export function Viewer({
   items,
-  initialIndex,
+  previewVersions,
+  initialId,
+  canLoadMore,
+  loadingMore,
+  loadMoreError,
+  onLoadMore,
+  onLocalCopy,
   onClose
 }: {
   items: ViewerItem[]
-  initialIndex: number
+  previewVersions: Readonly<Record<string, number>>
+  initialId: string
+  canLoadMore: boolean
+  loadingMore: boolean
+  loadMoreError: string | null
+  onLoadMore: () => Promise<void>
+  onLocalCopy: (assetId: string) => void
   onClose: () => void
 }) {
-  const [index, setIndex] = useState(initialIndex)
+  const [activeId, setActiveId] = useState(initialId)
+  const pendingNext = useRef<string | null>(null)
+  const index = useMemo(() => Math.max(0, items.findIndex((item) => item.id === activeId)), [items, activeId])
+  const filmstripStart = Math.max(0, index - FILMSTRIP_WINDOW)
+  const filmstripEnd = Math.min(items.length, index + FILMSTRIP_WINDOW + 1)
   const [details, setDetails] = useState(false)
   const [actualSize, setActualSize] = useState(false)
   const [notice, setNotice] = useState('')
+  const [loadedOriginal, setLoadedOriginal] = useState<string | null>(null)
+  const [copying, setCopying] = useState(false)
   const [exporting, setExporting] = useState(false)
   const [failed, setFailed] = useState<ReadonlySet<string>>(new Set())
   const [attempts, setAttempts] = useState<Record<string, number>>({})
@@ -51,7 +70,7 @@ export function Viewer({
 
   const originalKey = IMAGE_FAILURE_KEYS.original(shot.id)
   const originalFailed = failed.has(originalKey)
-  const unavailable = isAssetUnavailable(shot.available, originalFailed)
+  const unavailable = isAssetUnavailable(shot.available || shot.backedUp, originalFailed)
   const attempt = attempts[originalKey] ?? 0
 
   useEffect(() => {
@@ -61,6 +80,29 @@ export function Viewer({
       behavior: 'smooth'
     })
   }, [index])
+
+  const go = useCallback((next: number) => {
+    if (next < 0) return
+    if (next >= items.length) {
+      if (canLoadMore) {
+        pendingNext.current = items[index]!.id
+        void onLoadMore()
+      }
+      return
+    }
+    pendingNext.current = null
+    setActiveId(items[next]!.id)
+    setActualSize(false)
+    setNotice('')
+  }, [canLoadMore, index, items, onLoadMore])
+
+  useEffect(() => {
+    if (pendingNext.current === items[index]?.id && index + 1 < items.length) go(index + 1)
+  }, [go, index, items])
+
+  useEffect(() => {
+    if (canLoadMore && !loadingMore && !loadMoreError && index >= items.length - 6) void onLoadMore()
+  }, [canLoadMore, loadingMore, loadMoreError, index, items.length, onLoadMore])
 
   useEffect(() => {
     const handle = (event: KeyboardEvent) => {
@@ -73,37 +115,12 @@ export function Viewer({
         return
       if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
         event.preventDefault()
-        setActualSize(false)
-        setNotice('')
-        setIndex((current) =>
-          Math.max(
-            0,
-            Math.min(items.length - 1, current + (event.key === 'ArrowRight' ? 1 : -1))
-          )
-        )
+        go(index + (event.key === 'ArrowRight' ? 1 : -1))
       }
     }
     window.addEventListener('keydown', handle)
     return () => window.removeEventListener('keydown', handle)
-  }, [items.length])
-
-  const go = (next: number) => {
-    setIndex(next)
-    setActualSize(false)
-    setNotice('')
-  }
-
-  /** 迷你预览就绪后让缩略图带重新请求，换成清晰且更轻的版本。 */
-  useEffect(() => {
-    const api = window.api
-    if (!api?.onPreviewReady) return
-    api.onPreviewReady((payload: { assetId: string; size: 'preview' | 'mini' }) => {
-      if (payload.size !== 'mini') return
-      const key = IMAGE_FAILURE_KEYS.thumbnail(payload.assetId)
-      setAttempts((current) => ({ ...current, [key]: (current[key] ?? 0) + 1 }))
-    })
-    return () => api.offPreviewReady()
-  }, [])
+  }, [go, index])
 
   const markFailed = (key: string) => {
     setFailed((current) => withFailedImage(current, key))
@@ -136,6 +153,33 @@ export function Viewer({
     }
   }
 
+  const copyCurrent = async () => {
+    setCopying(true)
+    setNotice('')
+    try {
+      const png = (async () => {
+        const response = await fetch(withRetryToken(shot.src, attempt))
+        if (!response.ok) throw new Error('图片无法读出')
+        const image = await createImageBitmap(await response.blob())
+        try {
+          const canvas = new OffscreenCanvas(image.width, image.height)
+          const context = canvas.getContext('2d')
+          if (!context) throw new Error('图片无法转换')
+          context.drawImage(image, 0, 0)
+          return await canvas.convertToBlob({ type: 'image/png' })
+        } finally {
+          image.close()
+        }
+      })()
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })])
+      setNotice('图片已复制。')
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : String(error))
+    } finally {
+      setCopying(false)
+    }
+  }
+
   const retry = (key: string) => {
     setFailed((current) => withoutFailedImage(current, key))
     setAttempts((current) => ({ ...current, [key]: (current[key] ?? 0) + 1 }))
@@ -156,6 +200,7 @@ export function Viewer({
           <div className="viewer-tools">
             <button
               className={actualSize ? 'selected' : ''}
+              aria-label={actualSize ? '适应窗口' : '原始大小'}
               disabled={unavailable}
               onClick={() => setActualSize(!actualSize)}
             >
@@ -170,7 +215,11 @@ export function Viewer({
             >
               <InfoIcon size={22} />
             </button>
-            <button disabled={exporting || (unavailable && !shot.archived)} onClick={() => void exportCurrent()}>
+            <button aria-label="复制图片" disabled={copying || unavailable} onClick={() => void copyCurrent()}>
+              <CopyIcon size={18} />
+              <span>{copying ? '复制中…' : '复制图片'}</span>
+            </button>
+            <button aria-label="导出原图" disabled={exporting || (!shot.available && loadedOriginal !== shot.id) || (unavailable && !shot.archived)} onClick={() => void exportCurrent()}>
               <DownloadSimpleIcon size={18} />
               <span>{exporting ? '导出中…' : '导出'}</span>
             </button>
@@ -201,6 +250,10 @@ export function Viewer({
                   src={withRetryToken(shot.src, attempt)}
                   alt={shot.title}
                   draggable={false}
+                  onLoad={() => {
+                    setLoadedOriginal(shot.id)
+                    if (!shot.available) onLocalCopy(shot.id)
+                  }}
                   onError={() => markFailed(originalKey)}
                 />
               )}
@@ -215,7 +268,7 @@ export function Viewer({
             </button>
             <button
               className="image-arrow next"
-              disabled={index === items.length - 1}
+              disabled={index === items.length - 1 && !canLoadMore}
               aria-label="下一张"
               onClick={() => go(index + 1)}
             >
@@ -252,34 +305,36 @@ export function Viewer({
                 <dt>备份状态</dt>
                 <dd>{shot.backedUp ? '已备份到远端' : '尚未备份到远端'}</dd>
               </dl>
-              <p className="muted small">
-                图片按原比例显示。这里展示的是 Steam 来源里的原图。
-              </p>
             </aside>
           )}
         </div>
         <footer className="filmstrip-footer">
           <div className="filmstrip-caption">
             {notice && <span role="status">{notice}</span>}
+            {loadingMore && <span role="status">正在加载更多图片…</span>}
+            {loadMoreError && <button onClick={() => void onLoadMore()}>重试加载</button>}
             <span aria-live="polite">
               {index + 1} <span className="muted">/ {items.length}</span>
             </span>
             <span className="muted">方向键切换 · Esc 返回</span>
           </div>
           <div className="filmstrip">
-            {items.map((item, i) => {
-              // 窗口外只留占位，保证滚动宽度与居中定位不变
-              if (Math.abs(i - index) > FILMSTRIP_WINDOW) {
-                return <span className="filmstrip-spacer" key={item.id} aria-hidden="true" />
-              }
+            {filmstripStart > 0 && (
+              <span className="filmstrip-spacer" style={{ '--placeholder-count': filmstripStart } as CSSProperties} aria-hidden="true" />
+            )}
+            {items.slice(filmstripStart, filmstripEnd).map((item, offset) => {
+              const i = filmstripStart + offset
               const thumbKey = IMAGE_FAILURE_KEYS.thumbnail(item.id)
               const itemOriginalKey = IMAGE_FAILURE_KEYS.original(item.id)
-              const thumbFailed = failed.has(thumbKey)
+              const previewVersion = previewVersions[thumbKey] ?? 0
+              const thumbVersionKey = `${thumbKey}:${previewVersion}`
+              const thumbFailed = failed.has(thumbVersionKey)
               const itemOriginalFailed = failed.has(itemOriginalKey)
               // 缩略图坏了先回退原图；只有缩略图与原图都不可用时才显示警告图标
               // 缩略图带用的是 200px 迷你图，避免几十张 800px 纹理常驻显存
-              const source = thumbFailed ? (itemOriginalFailed ? null : item.src) : item.miniSrc
-              const sourceKey = thumbFailed ? itemOriginalKey : thumbKey
+              const source = !item.available ? null : thumbFailed ? (itemOriginalFailed ? null : item.src) : item.miniSrc
+              const sourceKey = thumbFailed ? itemOriginalKey : thumbVersionKey
+              const sourceVersion = thumbFailed ? attempts[sourceKey] ?? 0 : previewVersion
               return (
                 <button
                   ref={i === index ? activeThumb : null}
@@ -291,7 +346,7 @@ export function Viewer({
                 >
                   {source ? (
                     <img
-                      src={withRetryToken(source, attempts[sourceKey] ?? 0)}
+                      src={withRetryToken(source, sourceVersion)}
                       alt=""
                       draggable={false}
                       onError={() => markFailed(sourceKey)}
@@ -303,6 +358,9 @@ export function Viewer({
                 </button>
               )
             })}
+            {filmstripEnd < items.length && (
+              <span className="filmstrip-spacer" style={{ '--placeholder-count': items.length - filmstripEnd } as CSSProperties} aria-hidden="true" />
+            )}
           </div>
         </footer>
       </div>

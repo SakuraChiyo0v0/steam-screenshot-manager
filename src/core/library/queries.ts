@@ -89,7 +89,7 @@ export function listGames(db: SqliteDatabase, options: ListGamesOptions = {}): G
   if (options.installed === true) {
     conditions.push('g.installed = 1')
   } else if (options.installed === false) {
-    conditions.push('g.installed = 0')
+    conditions.push("g.installed = 0 AND g.kind <> 'image-folder'")
   }
   if (options.accountKey) {
     conditions.push('a.account_key = ?')
@@ -149,6 +149,8 @@ export function listGames(db: SqliteDatabase, options: ListGamesOptions = {}): G
 }
 
 export interface ListAssetsOptions {
+  readonly capturedFrom?: string
+  readonly capturedTo?: string
   readonly gameKey?: string | null
   readonly accountKey?: string | null
   readonly installed?: boolean | null
@@ -261,12 +263,21 @@ export function listAssets(
   if (options.installed === true) {
     conditions.push('g.installed = 1')
   } else if (options.installed === false) {
-    conditions.push('g.installed = 0')
+    conditions.push("g.installed = 0 AND g.kind <> 'image-folder'")
   }
   if (options.query) {
-    conditions.push("(lower(g.name) LIKE ? OR lower(a.asset_id) LIKE ? OR EXISTS (SELECT 1 FROM source_files sf5 WHERE sf5.asset_id = a.asset_id AND lower(sf5.relative_path) LIKE ?))")
+    conditions.push("(lower(g.name) LIKE ? OR lower(a.asset_id) LIKE ? OR lower(a.original_filename) LIKE ? OR EXISTS (SELECT 1 FROM source_files sf5 WHERE sf5.asset_id = a.asset_id AND lower(sf5.relative_path) LIKE ?))")
     const like = `%${options.query.toLowerCase()}%`
-    params.push(like, like, like)
+    params.push(like, like, like, like)
+  }
+
+  if (options.capturedFrom) {
+    conditions.push('a.captured_at >= ?')
+    params.push(options.capturedFrom)
+  }
+  if (options.capturedTo) {
+    conditions.push('a.captured_at < ?')
+    params.push(options.capturedTo)
   }
 
   if (options.cursor) {
@@ -344,51 +355,27 @@ export interface AssetLocation {
   readonly sha256: string
 }
 
-export function findAssetLocation(db: SqliteDatabase, assetId: string): AssetLocation | null {
-  // 1) 来源优先：来源目录还带着 Steam 的缩略图，网格渲染更省资源
-  const sourceRow = db
-    .prepare(
-      `SELECT s.root_path AS rootPath, sf.relative_path AS relativePath, sf.has_thumbnail AS hasThumbnail,
-              a.sha256 AS sha256
-         FROM source_files sf
-         JOIN sources s ON s.source_id = sf.source_id
-         JOIN assets a ON a.asset_id = sf.asset_id
-        WHERE sf.asset_id = ? AND sf.present = 1
-        ORDER BY sf.last_seen_at DESC
-        LIMIT 1`
-    )
-    .get(assetId)
+export function findAssetLocations(db: SqliteDatabase, assetId: string): AssetLocation[] {
+  // 来源先于受管副本，以便复用 Steam 自带缩略图。
+  const rows = db.prepare(
+    `SELECT s.root_path AS rootPath, sf.relative_path AS relativePath, sf.has_thumbnail AS hasThumbnail,
+            a.sha256 AS sha256, 0 AS priority, sf.last_seen_at AS updatedAt
+       FROM source_files sf JOIN sources s ON s.source_id = sf.source_id
+       JOIN assets a ON a.asset_id = sf.asset_id
+      WHERE sf.asset_id = ? AND sf.present = 1
+      UNION ALL
+     SELECT lc.library_root, lc.relative_path, 0, a.sha256, 1, lc.verified_at
+       FROM local_copies lc JOIN assets a ON a.asset_id = lc.asset_id
+      WHERE lc.asset_id = ? AND lc.present = 1
+      ORDER BY priority, updatedAt DESC`
+  ).all(assetId, assetId)
 
-  if (sourceRow) {
-    return {
-      rootPath: String(sourceRow.rootPath),
-      relativePath: String(sourceRow.relativePath),
-      hasThumbnail: Number(sourceRow.hasThumbnail ?? 0) === 1,
-      sha256: String(sourceRow.sha256)
-    }
-  }
-
-  // 2) 回退到独立图库的受管副本：来源被移除、换电脑恢复后，图仍然要能看
-  const copyRow = db
-    .prepare(
-      `SELECT lc.library_root AS rootPath, lc.relative_path AS relativePath, a.sha256 AS sha256
-         FROM local_copies lc
-         JOIN assets a ON a.asset_id = lc.asset_id
-        WHERE lc.asset_id = ? AND lc.present = 1
-        ORDER BY lc.verified_at DESC
-        LIMIT 1`
-    )
-    .get(assetId)
-
-  if (!copyRow) {
-    return null
-  }
-  return {
-    rootPath: String(copyRow.rootPath),
-    relativePath: String(copyRow.relativePath),
-    hasThumbnail: false,
-    sha256: String(copyRow.sha256)
-  }
+  return rows.map((row) => ({
+    rootPath: String(row.rootPath),
+    relativePath: String(row.relativePath),
+    hasThumbnail: Number(row.hasThumbnail) === 1,
+    sha256: String(row.sha256)
+  }))
 }
 
 export function listAccounts(

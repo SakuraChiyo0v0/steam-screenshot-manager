@@ -15,6 +15,7 @@ export interface GameCard {
   readonly name: string
   /** 副标题：gameKey（steam-<AppID> 或 shortcut-<gameID>） */
   readonly keyLabel: string
+  readonly kind: string
   readonly installed: boolean
   readonly assetCount: number
   readonly bytes: number
@@ -44,6 +45,8 @@ export interface ViewerItem {
 }
 
 export const CAPTURE_SOURCE_LABELS: Record<CaptureTimeSourceType, string> = {
+  filename: '文件名（推断）',
+  'remote-record': '备份记录',
   'screenshot-index': '截图索引（Steam 记录）',
   'file-time': '文件修改时间（推断）',
   unknown: '未知'
@@ -83,6 +86,7 @@ export function toGameCard(game: GalleryGameDto): GameCard {
     key: game.gameKey,
     name: game.name,
     keyLabel: game.appKeyLabel,
+    kind: game.kind,
     installed: game.installed,
     assetCount: game.assetCount,
     bytes: game.bytes,

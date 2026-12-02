@@ -33,6 +33,18 @@ export function missingMediaTools(source: MediaTools['source']): AppError {
   return new AppError(source === 'bundled' ? 'CLIP_FFMPEG_BUNDLED_MISSING' : 'CLIP_FFMPEG_MISSING')
 }
 
+export async function supportsD3d11va(tools: MediaTools, signal?: AbortSignal): Promise<boolean> {
+  if (process.platform !== 'win32') return false
+  try {
+    const { stdout } = await runFile(tools.ffmpeg, ['-hide_banner', '-hwaccels'], {
+      signal, windowsHide: true, timeout: 6000, maxBuffer: 64 * 1024
+    })
+    return /^d3d11va\s*$/m.test(stdout)
+  } catch {
+    return false
+  }
+}
+
 export async function verifyMediaTools(tools: MediaTools, signal?: AbortSignal): Promise<{
   source: MediaTools['source']
   version: string

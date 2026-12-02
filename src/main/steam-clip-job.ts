@@ -4,7 +4,7 @@ import { copyFile, lstat, readdir, realpath, unlink } from 'node:fs/promises'
 import { basename, dirname, extname, join } from 'node:path'
 import { app, dialog } from 'electron'
 import { isInsideRoot } from '@core/library/asset-paths'
-import { verifyMediaTools } from '@core/media/ffmpeg-tools'
+import { supportsD3d11va, verifyMediaTools } from '@core/media/ffmpeg-tools'
 import { listSources } from '@core/library/index-writer'
 import { listGames } from '@core/library/queries'
 import { readAppManifest } from '@core/steam/vdf-files'
@@ -20,6 +20,7 @@ import { resolveProtectedRoots } from './paths'
 
 let catalog = new Map<string, SteamClip>()
 const MEDIA_FOLDERS = [['clips', 'clip'], ['video', 'background']] as const
+const COMPATIBLE_CACHE_SIZE = 3
 interface CustomMediaRoot {
   path: string
   kind: SteamMediaKind | null
@@ -38,7 +39,10 @@ interface CompatibleClip {
   readonly session: ClipSession
   readonly cacheRoot: string
   readonly tools: ReturnType<typeof appMediaTools>
+  readonly segmentSeconds: number
+  d3d11va: boolean
   readonly signal: AbortController
+  readonly recent: Map<number, Uint8Array<ArrayBuffer>>
   current?: AbortController
 }
 
@@ -48,7 +52,7 @@ let cacheInitialized = false
 
 function roots() {
   const { database } = getAppContext()
-  return discoverSteamRoots(listSources(database.db).map(source => source.rootPath))
+  return discoverSteamRoots(listSources(database.db).filter(source => source.kind !== 'image-folder').map(source => source.rootPath))
 }
 
 function knownClip(payload: unknown): SteamClip {
@@ -215,13 +219,20 @@ export async function prepareSteamClip(payload: unknown): Promise<SteamClipPlayb
     await prepareCache(root)
     const tools = appMediaTools()
     if (background) {
-      await verifyMediaTools(tools, controller.signal)
+      const hevc = /codecs="(?:hev1|hvc1)\./i.test(session.mimeTypes?.[0] ?? '')
+      const [, d3d11va] = await Promise.all([
+        verifyMediaTools(tools, controller.signal),
+        hevc && supportsD3d11va(tools, controller.signal)
+      ])
       controller.signal.throwIfAborted()
       const video = 'avc1.42C01F'
       const codecs = session.tracks.length > 1 ? `${video}, mp4a.40.2` : video
       const duration = session.durationSeconds
-      const segmentSeconds = STEAM_COMPATIBLE_WINDOW_SECONDS
-      preview = { id: clip.id, revision, compatible: { session, cacheRoot: root, tools, signal: controller } }
+      const segmentSeconds = hevc && session.segmentSeconds === 3 ? 3 : STEAM_COMPATIBLE_WINDOW_SECONDS
+      preview = {
+        id: clip.id, revision,
+        compatible: { session, cacheRoot: root, tools, d3d11va, segmentSeconds, signal: controller, recent: new Map() }
+      }
       return {
         revision,
         stream: {
@@ -335,17 +346,32 @@ export async function resolveClipFragment(
   if (!current || current.id !== id || current.revision !== revision) return null
   const compatible = current.compatible
   if (compatible) {
-    const window = STEAM_COMPATIBLE_WINDOW_SECONDS
+    const window = compatible.segmentSeconds
     const start = (index - 1) * window
-    if (track !== 0 || index < 1 || start >= compatible.session.durationSeconds) return null
+    if (signal.aborted || track !== 0 || index < 1 || start >= compatible.session.durationSeconds) return null
     compatible.current?.abort()
+    const cached = compatible.recent.get(index)
+    if (cached) {
+      compatible.recent.delete(index)
+      compatible.recent.set(index, cached)
+      return cached
+    }
     const controller = new AbortController()
     compatible.current = controller
     try {
       const end = Math.min(start + window, compatible.session.durationSeconds)
       const combined = AbortSignal.any([signal, controller.signal, compatible.signal.signal])
-      const bytes = await createCompatibleClipFragment(compatible.session, compatible.cacheRoot, combined, compatible.tools, start, end)
-      return preview === current ? bytes : null
+      const { bytes, d3d11va } = await createCompatibleClipFragment(
+        compatible.session, compatible.cacheRoot, combined, compatible.tools, start, end, compatible.d3d11va
+      )
+      if (preview !== current || combined.aborted) return null
+      compatible.d3d11va = d3d11va
+      compatible.recent.set(index, bytes)
+      if (compatible.recent.size > COMPATIBLE_CACHE_SIZE) {
+        const oldest = compatible.recent.keys().next().value
+        if (oldest !== undefined) compatible.recent.delete(oldest)
+      }
+      return bytes
     } catch {
       return null
     } finally {

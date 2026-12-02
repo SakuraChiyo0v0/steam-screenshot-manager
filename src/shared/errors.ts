@@ -24,6 +24,7 @@ export const ERROR_CODES = {
   SRC_VDF_PARSE: 'SRC_VDF_PARSE',
   /** 已有同类任务在执行 */
   JOB_RUNNING: 'JOB_RUNNING',
+  JOB_CANCELLED: 'JOB_CANCELLED',
   /** WebDAV 认证失败（401） */
   DAV_AUTH: 'DAV_AUTH',
   /** WebDAV 权限不足（403） */
@@ -75,6 +76,7 @@ export const ERROR_META: Readonly<Record<ErrorCode, ErrorCodeMeta>> = {
   SRC_UNREADABLE: { message: '来源目录读取失败', retriable: true },
   SRC_VDF_PARSE: { message: 'VDF/ACF 文件解析失败', retriable: false },
   JOB_RUNNING: { message: '已有同类任务正在执行', retriable: true },
+  JOB_CANCELLED: { message: '任务已停止', retriable: true },
   DAV_AUTH: { message: '远端认证失败，请检查账号或应用密码', retriable: false },
   DAV_FORBIDDEN: { message: '远端权限不足', retriable: false },
   DAV_TIMEOUT: { message: '远端连接超时或网络中断', retriable: true },

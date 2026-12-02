@@ -157,16 +157,6 @@ export interface AccountSummaryDto {
  * 扫描
  * ------------------------------------------------------------------ */
 
-export interface ScanProgressDto {
-  readonly sourceId: string
-  readonly phase: 'enumerating' | 'hashing'
-  readonly processed: number
-  /** 总量未知时为 null，界面不得伪造百分比 */
-  readonly total: number | null
-  readonly currentFile: string | null
-  readonly failed: number
-}
-
 export interface ScanStatusDto {
   readonly running: boolean
   readonly sourceId: string | null
@@ -198,7 +188,7 @@ export interface ScanSummaryDto {
  * ------------------------------------------------------------------ */
 
 export type AssetSortType = 'captured-desc' | 'captured-asc' | 'imported-desc'
-export type CaptureTimeSourceType = 'screenshot-index' | 'file-time' | 'unknown'
+export type CaptureTimeSourceType = 'filename' | 'screenshot-index' | 'file-time' | 'remote-record' | 'unknown'
 
 export interface GalleryGameDto {
   readonly gameKey: string
@@ -334,7 +324,14 @@ export interface SyncAllResultDto {
   readonly pulled: number
   /** 写回 Steam 的张数；-1 表示这一步被跳过 */
   readonly writtenBack: number
+  readonly cancelled: boolean
   readonly steps: readonly SyncStepDto[]
+}
+
+export interface SyncAllStatusDto {
+  readonly running: boolean
+  readonly last: SyncAllResultDto | null
+  readonly error: string | null
 }
 
 /* ------------------------------------------------------------------ *
@@ -488,9 +485,11 @@ export interface RestoreGamePlanDto {
   readonly assets: number
   readonly bytes: number
   readonly alreadyLocal: number
+  readonly missingBytes: number
 }
 
 export interface RemoteCatalogDto {
+  readonly remoteId: string
   readonly libraryId: string
   readonly records: number
   readonly invalidRecords?: number

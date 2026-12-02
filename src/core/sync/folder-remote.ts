@@ -9,6 +9,7 @@
  */
 import { copyFile, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
+import { AppError } from '@shared/errors'
 import { copyWithHash } from '../library/archive'
 import { resolveAssetPath } from '../library/asset-paths'
 import type { RemoteClient, RemoteEntry } from './remote-client'
@@ -103,8 +104,10 @@ export class FolderRemoteClient implements RemoteClient {
         .filter((entry) => entry.isDirectory() || entry.isFile())
         .map((entry) => `${relativePath}/${entry.name}`.replace(/^\/+/, ''))
       return { status: 200, hrefs }
-    } catch {
-      return { status: 404, hrefs: [] }
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code
+      if (code === 'ENOENT' || code === 'ENOTDIR') return { status: 404, hrefs: [] }
+      throw new AppError('BACKUP_TARGET_UNAVAILABLE', '无法读取文件夹备份清单')
     }
   }
 

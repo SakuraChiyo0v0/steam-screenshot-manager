@@ -11,6 +11,9 @@ import { AppError } from '@shared/errors'
 import { IPC_EVENTS } from '@shared/ipc'
 import type { ScanStatusDto, ScanSummaryDto } from '@shared/types'
 import { inspectRoot } from '@core/steam/discovery'
+import { scanImageFolder } from '@core/library/scan-image-folder'
+import { readSettings } from '@core/settings/settings-store'
+import { remoteTargets } from './sync-job'
 import { scanSource } from '@core/steam/scanner'
 import { loadKnownHashes, markSourceScan, writeScanOutcome } from '@core/library/index-writer'
 import { listSources } from '@core/library/index-writer'
@@ -77,14 +80,14 @@ export async function startScan(input: {
     throw new AppError('JOB_RUNNING', '已有扫描任务在执行')
   }
 
-  const { database } = getAppContext()
+  const { database, paths } = getAppContext()
   const source = listSources(database.db).find((item) => item.sourceId === input.sourceId)
   if (!source) {
     throw new AppError('SRC_NOT_FOUND', '来源不存在')
   }
 
-  const inspection = inspectRoot(source.rootPath, 'manual')
-  if (!inspection.exists) {
+  const imageFolder = source.kind === 'image-folder'
+  if (!imageFolder && !inspectRoot(source.rootPath, 'manual').exists) {
     markSourceScan(database.db, {
       sourceId: source.sourceId,
       status: 'failed',
@@ -121,7 +124,7 @@ export async function startScan(input: {
   try {
     const knownHashes = loadKnownHashes(database.db, source.sourceId)
 
-    const outcome = await scanSource({
+    const request: Parameters<typeof scanSource>[0] = {
       rootPath: source.rootPath,
       sourceId: source.sourceId,
       accountIds: input.accountIds,
@@ -147,7 +150,12 @@ export async function startScan(input: {
         publish(status)
       },
       shouldCancel: () => running?.cancelRequested === true
-    })
+    }
+    const outcome = imageFolder
+      ? await scanImageFolder(request, [paths.dataDir, readSettings(database.db).libraryRoot,
+        ...remoteTargets().filter((target) => target.kind === 'folder').map((target) => target.baseUrl)]
+        .filter((path): path is string => Boolean(path)))
+      : await scanSource(request)
 
     const seenAt = new Date().toISOString()
     const written = writeScanOutcome(database.db, {

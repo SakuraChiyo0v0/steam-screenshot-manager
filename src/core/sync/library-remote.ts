@@ -92,7 +92,8 @@ const MEDIA_TYPES: Record<string, string> = {
   '.jpeg': 'image/jpeg',
   '.png': 'image/png',
   '.avif': 'image/avif',
-  '.tga': 'image/x-tga'
+  '.tga': 'image/x-tga',
+  '.webp': 'image/webp'
 }
 
 export function mediaTypeFor(ext: string): string {

@@ -65,7 +65,8 @@ export function loadKnownHashes(db: SqliteDatabase, sourceId: string): Map<strin
 
 export function writeScanOutcome(db: SqliteDatabase, input: WriteScanInput): IndexWriteResult {
   const { sourceId, outcome, seenAt } = input
-  const accountKeys = outcome.scannedAccounts.map(accountKeyFor)
+  const keyFor = outcome.games.some((game) => game.kind === 'image-folder') ? () => 'image-folders' : accountKeyFor
+  const accountKeys = outcome.scannedAccounts.map(keyFor)
 
   return db.transaction(() => {
     // 1) 账号
@@ -80,7 +81,7 @@ export function writeScanOutcome(db: SqliteDatabase, input: WriteScanInput): Ind
     )
     for (const profile of outcome.profiles) {
       upsertProfile.run(
-        accountKeyFor(profile.accountId),
+        keyFor(profile.accountId),
         profile.accountId,
         profile.steamId64,
         profile.accountName,
@@ -164,7 +165,7 @@ export function writeScanOutcome(db: SqliteDatabase, input: WriteScanInput): Ind
 
     let assetCount = 0
     for (const candidate of outcome.candidates) {
-      const accountKey = accountKeyFor(candidate.accountId)
+      const accountKey = keyFor(candidate.accountId)
       const existing = findAsset.get(accountKey, candidate.gameKey, candidate.sha256) as
         | AssetRow
         | undefined

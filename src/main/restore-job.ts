@@ -10,22 +10,18 @@ import { AppError } from '@shared/errors'
 import { IPC_EVENTS } from '@shared/ipc'
 import type {
   RemoteCatalogDto,
-  RestoreGamePlanDto,
   RestoreStatusDto,
   RestoreSummaryDto
 } from '@shared/types'
-import { readSettings } from '@core/settings/settings-store'
-import { listRemoteRecords, planRestoreGames, restoreAssets } from '@core/sync/restore'
-import type { RemoteRecordEntry } from '@core/sync/restore'
-import type { RemoteClient } from '@core/sync/remote-client'
+import { inspectRestoreRecords, listRemoteRecords, restoreAssets } from '@core/sync/restore'
+import type { ListRemoteRecordsResult, RemoteRecordEntry } from '@core/sync/restore'
 import { getAppContext } from './app-context'
-import { ensureLibraryRoot } from './sync-job'
-import { openRemote } from './sync-job'
+import { ensureLibraryRoot, openRemote } from './sync-job'
 
 let restoreJob: { cancelRequested: boolean } | null = null
 let restoreStatus: RestoreStatusDto = idleRestoreStatus()
-let cachedRecords: RemoteRecordEntry[] = []
-let cachedLibraryId: string | null = null
+const catalogs = new Map<string, { libraryId: string; records: RemoteRecordEntry[]; versions: ListRemoteRecordsResult['versions'] }>()
+let lastRemoteId: string | undefined
 
 function idleRestoreStatus(): RestoreStatusDto {
   return {
@@ -52,25 +48,6 @@ function broadcast(channel: string, payload: unknown): void {
   }
 }
 
-interface RemoteContext {
-  client: RemoteClient
-  libraryId: string
-  libraryRoot: string
-}
-
-async function buildRemoteContext(): Promise<RemoteContext> {
-  // 没有配置本地目录时用内部默认位置（用户数据目录下），不再逼用户先选一个
-  const libraryRoot = ensureLibraryRoot()
-
-  // WebDAV 与文件夹远端在这里没有区别：都是 RemoteClient
-  const remote = await openRemote()
-  return {
-    client: remote.store,
-    libraryId: remote.libraryId,
-    libraryRoot
-  }
-}
-
 export function getRestoreStatus(): RestoreStatusDto {
   return restoreStatus
 }
@@ -82,25 +59,11 @@ export function cancelRestore(): RestoreStatusDto {
   return restoreStatus
 }
 
-export function getCachedCatalog(): RemoteCatalogDto | null {
-  if (!cachedLibraryId) {
-    return null
-  }
-  const { database } = getAppContext()
-  const settings = readSettings(database.db)
-  return {
-    libraryId: cachedLibraryId,
-    records: cachedRecords.length,
-    games: settings.libraryRoot
-      ? planRestoreGames(database.db, cachedRecords, settings.libraryRoot)
-      : []
-  }
-}
-
 /** 读取远端记录清单并汇总成按游戏的恢复计划。 */
-export async function scanRemoteCatalog(): Promise<RemoteCatalogDto> {
-  const { database } = getAppContext()
-  const context = await buildRemoteContext()
+export async function scanRemoteCatalog(remoteId?: string): Promise<RemoteCatalogDto> {
+  if (restoreJob) throw new AppError('JOB_RUNNING', '已有取回任务在执行')
+  const job = { cancelRequested: false }
+  restoreJob = job
 
   restoreStatus = {
     ...idleRestoreStatus(),
@@ -111,7 +74,15 @@ export async function scanRemoteCatalog(): Promise<RemoteCatalogDto> {
   broadcast(IPC_EVENTS.restoreProgress, restoreStatus)
 
   try {
-    const result = await listRemoteRecords(context.client, context.libraryId, {
+    const { database } = getAppContext()
+    const remote = await openRemote(remoteId)
+    const previous = catalogs.get(remote.remoteId)
+    catalogs.delete(remote.remoteId)
+    const previousVersions = remote.kind !== 'webdav' ? undefined
+      : previous?.libraryId === remote.libraryId ? previous.versions : new Map()
+    const result = await listRemoteRecords(remote.store, remote.libraryId, {
+      previousVersions,
+      shouldCancel: () => job.cancelRequested,
       onProgress: (scanned, valid) => {
         restoreStatus = {
           ...restoreStatus,
@@ -123,8 +94,11 @@ export async function scanRemoteCatalog(): Promise<RemoteCatalogDto> {
       }
     })
 
-    cachedRecords = result.records
-    cachedLibraryId = context.libraryId
+    if (job.cancelRequested) throw new AppError('JOB_CANCELLED', '已停止读取备份清单')
+    const { games } = await inspectRestoreRecords(database.db, result.records)
+    if (job.cancelRequested) throw new AppError('JOB_CANCELLED', '已停止读取备份清单')
+    catalogs.set(remote.remoteId, { libraryId: remote.libraryId, records: result.records, versions: result.versions })
+    lastRemoteId = remote.remoteId
 
     restoreStatus = {
       ...idleRestoreStatus(),
@@ -134,13 +108,9 @@ export async function scanRemoteCatalog(): Promise<RemoteCatalogDto> {
     }
     broadcast(IPC_EVENTS.restoreProgress, restoreStatus)
 
-    const games: RestoreGamePlanDto[] = planRestoreGames(
-      database.db,
-      result.records,
-      context.libraryRoot
-    )
     return {
-      libraryId: context.libraryId,
+      remoteId: remote.remoteId,
+      libraryId: remote.libraryId,
       records: result.records.length,
       invalidRecords: result.invalidRecords,
       games,
@@ -152,27 +122,23 @@ export async function scanRemoteCatalog(): Promise<RemoteCatalogDto> {
       ...restoreStatus,
       running: false,
       finishedAt: new Date().toISOString(),
-      errorCode: code,
-      errorMessage: error instanceof Error ? error.message : String(error)
+      errorCode: code === 'JOB_CANCELLED' ? null : code,
+      errorMessage: code === 'JOB_CANCELLED' ? null : error instanceof Error ? error.message : String(error)
     }
     broadcast(IPC_EVENTS.restoreProgress, restoreStatus)
     throw error
+  } finally {
+    restoreJob = null
   }
 }
 
-export async function runRestore(input: { gameKeys?: readonly string[] }): Promise<RestoreSummaryDto> {
+export async function runRestore(input: { remoteId?: string; gameKeys?: readonly string[]; autoLimit?: number }): Promise<RestoreSummaryDto> {
   if (restoreJob) {
     throw new AppError('JOB_RUNNING', '已有恢复任务在执行')
   }
-  if (cachedRecords.length === 0 || !cachedLibraryId) {
-    throw new AppError('IPC_INVALID_INPUT', '请先读取远端清单')
-  }
-
-  const { database } = getAppContext()
-  const context = await buildRemoteContext()
-  const remoteRow = database.db
-    .prepare('SELECT remote_id AS remoteId FROM remotes ORDER BY created_at LIMIT 1')
-    .get() as { remoteId: string } | undefined
+  const remoteId = input.remoteId ?? lastRemoteId
+  const catalog = remoteId && catalogs.get(remoteId)
+  if (!catalog) throw new AppError('IPC_INVALID_INPUT', '请先读取此地址的备份清单')
   const startedAt = new Date().toISOString()
   const job = { cancelRequested: false }
   restoreJob = job
@@ -181,19 +147,29 @@ export async function runRestore(input: { gameKeys?: readonly string[] }): Promi
     ...idleRestoreStatus(),
     running: true,
     phase: 'restoring',
-    total: cachedRecords.length,
+    total: null,
     startedAt
   }
   broadcast(IPC_EVENTS.restoreProgress, restoreStatus)
 
   try {
+    const remote = await openRemote(remoteId)
+    if (remote.libraryId !== catalog.libraryId) {
+      throw new AppError('IPC_INVALID_INPUT', '备份地址已变更，请重新读取清单')
+    }
+    const { database } = getAppContext()
+    const selected = new Set(input.gameKeys)
+    const records = selected.size ? catalog.records.filter((record) => selected.has(record.gameKey)) : catalog.records
+    const { missing } = await inspectRestoreRecords(database.db, records)
+    if (input.autoLimit !== undefined && missing.length > input.autoLimit) {
+      throw new AppError('IPC_INVALID_INPUT', `本机状态已变化，有 ${missing.length} 张待取回，请在「从备份取回」中选择`)
+    }
     const result = await restoreAssets(database.db, {
-      libraryRoot: context.libraryRoot,
-      remoteId: remoteRow?.remoteId,
-      libraryId: context.libraryId,
-      client: context.client,
-      records: cachedRecords,
-      gameKeys: input.gameKeys,
+      libraryRoot: ensureLibraryRoot(),
+      remoteId: remote.remoteId,
+      libraryId: remote.libraryId,
+      client: remote.store,
+      records: missing,
       onProgress: (progress) => {
         restoreStatus = {
           running: true,

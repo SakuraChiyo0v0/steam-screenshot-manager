@@ -97,6 +97,7 @@ jobs:
           $result = Get-Content $stdout -Raw
           $check = $result | ConvertFrom-Json
           if (!$check.packaged -or $check.source -ne 'bundled') { throw "未使用随包媒体工具" }
+          if (!$check.d3d11va) { throw "随包工具缺少 Windows 硬件解码支持" }
           $result
 
       - name: Verify release files

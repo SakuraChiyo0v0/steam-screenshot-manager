@@ -47,7 +47,7 @@ prefix="$work_dir/x264-install"
   PKG_CONFIG_PATH= PKG_CONFIG_LIBDIR="$prefix/lib/pkgconfig" ./configure \
     --target-os=mingw32 --arch=x86_64 --enable-cross-compile --cross-prefix="$toolchain-" \
     --disable-autodetect --disable-doc --disable-ffplay --disable-shared --enable-static \
-    --enable-gpl --enable-version3 --enable-libx264 --pkg-config=pkg-config \
+    --enable-gpl --enable-version3 --enable-libx264 --enable-d3d11va --pkg-config=pkg-config \
     --pkg-config-flags=--static --extra-ldflags=-static || {
       tail -n 80 ffbuild/config.log
       exit 1

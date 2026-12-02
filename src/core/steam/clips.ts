@@ -240,16 +240,18 @@ export function selectClipTracks(session: ClipSession, range?: SteamMediaRange):
   return selectClipWindow(session, range.startSeconds, range.endSeconds)
 }
 
-export function selectClipWindow(session: ClipSession, startSeconds: number, endSeconds: number): ReturnType<typeof selectClipTracks> {
+export function selectClipWindow(
+  session: ClipSession, startSeconds: number, endSeconds: number, includeLead = true
+): ReturnType<typeof selectClipTracks> {
   const segment = session.segmentSeconds
   if (!segment) throw new AppError('CLIP_RANGE_INVALID')
   // 分片数组从保留区间的首个编号开始。两侧多带分片供关键帧解码和音频对齐。
-  const first = Math.max(0, Math.floor(startSeconds / segment) - 1)
+  const first = Math.max(0, Math.floor(startSeconds / segment) - (includeLead ? 1 : 0))
   const lastExclusive = Math.ceil(endSeconds / segment) + 1
   return {
     start: session.startSeconds + startSeconds,
     duration: endSeconds - startSeconds,
-    tracks: session.tracks.map(([init, ...chunks]) => [init, ...chunks.slice(first, lastExclusive)])
+    tracks: session.tracks.map(track => [track[0], ...track.slice(first + 1, lastExclusive + 1)])
   }
 }
 

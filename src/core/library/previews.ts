@@ -11,7 +11,7 @@
  */
 
 import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, extname, join, resolve } from 'node:path'
 import { nativeImage } from 'electron'
 import type { SqliteDatabase } from '../db/sqlite'
 
@@ -70,58 +70,55 @@ export interface GeneratePreviewResult {
   readonly height: number
 }
 
-/**
- * 生成一张预览。已有则直接返回；源文件无法解码时返回 null（由调用方回退原图）。
- * 注意：nativeImage 的解码是同步的，单张约几十毫秒，调用方应限速。
- */
-export function generatePreview(input: {
+export async function generatePreviews(input: {
   cacheRoot: string
   sha256: string
   sourcePath: string
-  size?: PreviewSize
-}): GeneratePreviewResult | null {
-  const size: PreviewSize = input.size ?? 'preview'
-  const spec = SIZES[size]
-  const target = previewAbsolutePath(input.cacheRoot, input.sha256, size)
-  if (existsSync(target)) {
-    const info = statSync(target)
-    return { created: false, bytes: info.size, width: spec.maxWidth, height: 0 }
-  }
+  sizes: readonly PreviewSize[]
+}): Promise<(GeneratePreviewResult | null)[]> {
+  const pending = input.sizes.map((size) => {
+    const target = previewAbsolutePath(input.cacheRoot, input.sha256, size)
+    const spec = SIZES[size]
+    const info = statSync(target, { throwIfNoEntry: false })
+    return {
+      target, spec,
+      existing: info?.isFile() ? { created: false, bytes: info.size, width: spec.maxWidth, height: 0 } : null
+    }
+  })
+  if (pending.every((item) => item.existing)) return pending.map((item) => item.existing)
 
   let image
   try {
     image = nativeImage.createFromPath(input.sourcePath)
-  } catch {
-    return null
-  }
-  if (image.isEmpty()) {
-    return null
-  }
-
-  const imageSize = image.getSize()
-  const resized =
-    imageSize.width > spec.maxWidth
-      ? image.resize({ width: spec.maxWidth, quality: 'good' })
-      : image
-  const jpeg = resized.toJPEG(spec.quality)
-  if (jpeg.length === 0) {
-    return null
-  }
-
-  mkdirSync(dirname(target), { recursive: true })
-  const temporary = `${target}.${process.pid}.tmp`
-  writeFileSync(temporary, jpeg)
-  try {
-    renameSync(temporary, target)
-  } catch {
-    rmSync(temporary, { force: true })
-    if (!existsSync(target)) {
-      return null
+    if (image.isEmpty() && ['.avif', '.webp'].includes(extname(input.sourcePath).toLowerCase())) {
+      const max = Math.max(...pending.filter((item) => !item.existing).map((item) => item.spec.maxWidth))
+      image = await nativeImage.createThumbnailFromPath(input.sourcePath, { width: max, height: max })
     }
+  } catch {
+    return pending.map((item) => item.existing)
   }
+  if (image.isEmpty()) return pending.map((item) => item.existing)
 
-  const finalSize = resized.getSize()
-  return { created: true, bytes: jpeg.length, width: finalSize.width, height: finalSize.height }
+  const { width, height } = image.getSize()
+  return pending.map(({ target, spec, existing }) => {
+    if (existing) return existing
+    const maxDimension = Math.max(width, height)
+    const size = width >= height ? { width: spec.maxWidth } : { height: spec.maxWidth }
+    const resized = maxDimension > spec.maxWidth ? image.resize({ ...size, quality: 'good' }) : image
+    const jpeg = resized.toJPEG(spec.quality)
+    if (jpeg.length === 0) return null
+
+    mkdirSync(dirname(target), { recursive: true })
+    const temporary = `${target}.${process.pid}.tmp`
+    writeFileSync(temporary, jpeg)
+    try {
+      renameSync(temporary, target)
+    } catch {
+      rmSync(temporary, { force: true })
+      if (!existsSync(target)) return null
+    }
+    return { created: true, bytes: jpeg.length, ...resized.getSize() }
+  })
 }
 
 export interface PreviewStats {

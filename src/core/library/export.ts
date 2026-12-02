@@ -9,11 +9,11 @@
  */
 
 import { createHash } from 'node:crypto'
-import { copyFileSync, existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs'
-import { createReadStream } from 'node:fs'
+import { constants, createReadStream, existsSync, readdirSync } from 'node:fs'
+import { access, copyFile, mkdir, lstat, unlink } from 'node:fs/promises'
 import { dirname, extname, join, resolve } from 'node:path'
 import { AppError } from '@shared/errors'
-import { isInsideRoot } from './asset-paths'
+import { isInsideRoot, resolveExistingAssetPath } from './asset-paths'
 import type { SqliteDatabase } from '../db/sqlite'
 
 export type ExportLayout = 'game' | 'game-year' | 'game-appid' | 'flat'
@@ -65,8 +65,8 @@ export interface ExportItem {
   readonly bytes: number
   readonly originalFilename: string
   readonly capturedAt: string | null
-  readonly sourceRoot: string
-  readonly sourceRelativePath: string
+  readonly sourceRoot: string | null
+  readonly sourceRelativePath: string | null
   readonly libraryRelativePath: string | null
   readonly libraryRoot: string | null
 }
@@ -190,7 +190,8 @@ export function planExport(db: SqliteDatabase, options: ExportOptions): ExportIt
     params.push(...options.assetIds)
   }
 
-  const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : ''
+  conditions.push('(lc.local_copy_id IS NOT NULL OR sf.source_file_id IS NOT NULL)')
+  const where = `WHERE ${conditions.join(' AND ')}`
 
   const rows = db
     .prepare(
@@ -202,6 +203,7 @@ export function planExport(db: SqliteDatabase, options: ExportOptions): ExportIt
          a.sha256              AS sha256,
          a.bytes               AS bytes,
          a.captured_at         AS capturedAt,
+         a.original_filename   AS originalFilename,
          s.root_path           AS sourceRoot,
          sf.relative_path      AS sourceRelativePath,
          lc.relative_path      AS libraryRelativePath,
@@ -209,15 +211,20 @@ export function planExport(db: SqliteDatabase, options: ExportOptions): ExportIt
        FROM assets a
        JOIN games g ON g.game_key = a.game_key
        LEFT JOIN local_copies lc
-              ON lc.asset_id = a.asset_id AND lc.present = 1 AND lc.library_root = ?
-       JOIN source_files sf
+              ON lc.local_copy_id = (
+                   SELECT lc2.local_copy_id FROM local_copies lc2
+                    WHERE lc2.asset_id = a.asset_id AND lc2.present = 1
+                    ORDER BY CASE WHEN lc2.library_root = ? THEN 0 ELSE 1 END, lc2.verified_at DESC
+                    LIMIT 1
+                 )
+       LEFT JOIN source_files sf
               ON sf.source_file_id = (
                    SELECT sf2.source_file_id FROM source_files sf2
                     WHERE sf2.asset_id = a.asset_id AND sf2.present = 1
                     ORDER BY sf2.last_seen_at DESC, sf2.relative_path
                     LIMIT 1
                  )
-       JOIN sources s ON s.source_id = sf.source_id
+       LEFT JOIN sources s ON s.source_id = sf.source_id
        ${where}
        ORDER BY a.game_key, COALESCE(a.captured_at, ''), a.asset_id`
     )
@@ -230,10 +237,10 @@ export function planExport(db: SqliteDatabase, options: ExportOptions): ExportIt
     appId: row.appId === null || row.appId === undefined ? null : String(row.appId),
     sha256: String(row.sha256),
     bytes: Number(row.bytes),
-    originalFilename: baseNameOf(String(row.sourceRelativePath)),
+    originalFilename: baseNameOf(String(row.originalFilename ?? row.sourceRelativePath ?? row.libraryRelativePath)),
     capturedAt: row.capturedAt === null ? null : String(row.capturedAt),
-    sourceRoot: String(row.sourceRoot),
-    sourceRelativePath: String(row.sourceRelativePath),
+    sourceRoot: row.sourceRoot == null ? null : String(row.sourceRoot),
+    sourceRelativePath: row.sourceRelativePath == null ? null : String(row.sourceRelativePath),
     libraryRelativePath:
       row.libraryRelativePath === null || row.libraryRelativePath === undefined
         ? null
@@ -244,7 +251,11 @@ export function planExport(db: SqliteDatabase, options: ExportOptions): ExportIt
 }
 
 /** 在冲突时生成保留两份的目标名：追加指纹短码，必要时再追加序号。 */
-function resolveConflictPath(targetPath: string, sha256: string): string | null {
+async function pathExists(path: string): Promise<boolean> {
+  return access(path).then(() => true, () => false)
+}
+
+async function resolveConflictPath(targetPath: string, sha256: string): Promise<string | null> {
   const extension = extname(targetPath)
   const base = targetPath.slice(0, targetPath.length - extension.length)
   const candidates = [`${base}_${sha256.slice(0, 8)}${extension}`]
@@ -252,7 +263,7 @@ function resolveConflictPath(targetPath: string, sha256: string): string | null 
     candidates.push(`${base}_${sha256.slice(0, 8)}_${index}${extension}`)
   }
   for (const candidate of candidates) {
-    if (!existsSync(candidate)) {
+    if (!await pathExists(candidate)) {
       return candidate
     }
   }
@@ -271,9 +282,7 @@ export async function exportAssets(
   let skipped = 0
   let conflictsRenamed = 0
 
-  if (!existsSync(targetDir)) {
-    mkdirSync(targetDir, { recursive: true })
-  }
+  await mkdir(targetDir, { recursive: true })
 
   for (let index = 0; index < items.length; index += 1) {
     const item = items[index]!
@@ -301,28 +310,22 @@ export async function exportAssets(
       // 优先使用图库受管副本：来源可能已经不可用
       let sourcePath: string | null = null
       if (item.libraryRoot && item.libraryRelativePath) {
-        const candidate = join(item.libraryRoot, item.libraryRelativePath)
-        if (isInsideRoot(item.libraryRoot, candidate) && existsSync(candidate)) {
-          sourcePath = candidate
-        }
+        sourcePath = await resolveExistingAssetPath(item.libraryRoot, item.libraryRelativePath).catch(() => null)
       }
-      if (!sourcePath) {
-        const candidate = join(item.sourceRoot, item.sourceRelativePath)
-        if (isInsideRoot(item.sourceRoot, candidate) && existsSync(candidate)) {
-          sourcePath = candidate
-        }
+      if (!sourcePath && item.sourceRoot && item.sourceRelativePath) {
+        sourcePath = await resolveExistingAssetPath(item.sourceRoot, item.sourceRelativePath).catch(() => null)
       }
       if (!sourcePath) {
         throw new AppError('SRC_NOT_FOUND', '图库副本与来源原件都不可用')
       }
 
-      if (existsSync(targetPath)) {
+      if (await pathExists(targetPath)) {
         const existingHash = await hashFile(targetPath)
         if (existingHash === item.sha256) {
           skipped += 1
           continue
         }
-        const renamed = resolveConflictPath(targetPath, item.sha256)
+        const renamed = await resolveConflictPath(targetPath, item.sha256)
         if (!renamed) {
           throw new AppError('LIB_PATH_INVALID', '同名冲突已存在多份，无法再保留新副本')
         }
@@ -330,14 +333,21 @@ export async function exportAssets(
         conflictsRenamed += 1
       }
 
-      mkdirSync(dirname(targetPath), { recursive: true })
-      copyFileSync(sourcePath, targetPath)
+      await mkdir(dirname(targetPath), { recursive: true })
+      await copyFile(sourcePath, targetPath, constants.COPYFILE_EXCL)
 
-      // 复制后校验：不一致就删除刚写入的文件，不留半成品
-      const copiedHash = await hashFile(targetPath)
-      if (copiedHash !== item.sha256) {
-        rmSync(targetPath, { force: true })
-        throw new AppError('LIB_HASH_MISMATCH', '导出后校验不一致')
+      // 核对实际落盘的字节。只清理本任务写入的文件。
+      const copied = await lstat(targetPath)
+      try {
+        if (await hashFile(targetPath) !== item.sha256) {
+          throw new AppError('LIB_HASH_MISMATCH', '导出后校验不一致')
+        }
+      } catch (error) {
+        const current = await lstat(targetPath).catch(() => null)
+        if (current?.ino === copied.ino && current.dev === copied.dev) {
+          await unlink(targetPath).catch(() => {})
+        }
+        throw error
       }
       written += 1
     } catch (error) {

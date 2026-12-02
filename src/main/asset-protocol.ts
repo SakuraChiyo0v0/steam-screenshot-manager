@@ -6,19 +6,22 @@
  */
 
 import { existsSync } from 'node:fs'
+import { extname } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { net, protocol } from 'electron'
 import { AppError } from '@shared/errors'
 import { resolveExistingAssetPath, thumbnailPathFor } from '@core/library/asset-paths'
-import { findAssetLocation } from '@core/library/queries'
+import { findAssetLocations, getAsset, type AssetLocation } from '@core/library/queries'
 import { previewAbsolutePath, resolvePreviewCacheRoot, type PreviewSize } from '@core/library/previews'
 import { chooseImageSource } from '@shared/image-source'
 import { readSettings } from '@core/settings/settings-store'
 import { getAppContext } from './app-context'
 import { notePreviewRequest, requestPreview } from './preview-queue'
 import { materializeAsset } from './asset-materialize'
+import { compatibleImagePath, generateAssetPreview } from './image-compatibility'
 import { resolveClipFragment, resolveClipMedia } from './steam-clip-job'
-import { clipVideoResponse } from './clip-media'
+import { fileStreamResponse } from './clip-media'
+import { mediaTypeFor } from '@core/sync/library-remote'
 
 export const ASSET_SCHEME = 'ssm-asset'
 const ASSET_HOST = 'asset'
@@ -52,6 +55,18 @@ function fileResponse(filePath: string): Promise<Response> {
   return net.fetch(pathToFileURL(filePath).toString(), { bypassCustomProtocolHandlers: true })
 }
 
+async function imageResponse(path: string, request: Request): Promise<Response> {
+  const type = mediaTypeFor(extname(path))
+  // Chromium 的 file URL 在 Windows 上无法打开一些超过传统路径长度的文件。
+  const file = process.platform === 'win32' && path.length >= 260
+    ? await fileStreamResponse(path, request, type)
+    : await fileResponse(path)
+  const headers = new Headers(file.headers)
+  headers.set('Access-Control-Allow-Origin', '*')
+  if (type !== 'application/octet-stream') headers.set('Content-Type', type)
+  return new Response(file.body, { status: file.status, headers })
+}
+
 /** 必须在 app ready 之前调用，否则 `<img>` 无法使用该协议。 */
 export function registerAssetScheme(): void {
   protocol.registerSchemesAsPrivileged([
@@ -73,7 +88,7 @@ export function registerAssetProtocol(userDataRoot: string): void {
         const file = match && await resolveClipFragment(match[1], url.searchParams.get('v'), Number(match[2]), Number(match[3]), request.signal)
         if (!file) return new Response(null, { status: 404 })
         const response = typeof file === 'string'
-          ? await clipVideoResponse(file, request).catch(() => new Response(null, { status: 404 }))
+          ? await fileStreamResponse(file, request).catch(() => new Response(null, { status: 404 }))
           : new Response(file, { headers: { 'Content-Type': 'video/mp4' } })
         response.headers.set('Access-Control-Allow-Origin', '*')
         response.headers.set('Cache-Control', 'no-store')
@@ -84,7 +99,7 @@ export function registerAssetProtocol(userDataRoot: string): void {
           const video = url.hostname === 'clip-video'
           const file = await resolveClipMedia(video ? 'video' : 'cover', url.pathname.slice(1), url.searchParams.get('v'))
           if (!file) return new Response(null, { status: 404 })
-          return await (video ? clipVideoResponse(file, request) : fileResponse(file))
+          return await (video ? fileStreamResponse(file, request) : imageResponse(file, request))
         } catch {
           return new Response(null, { status: 404 })
         }
@@ -101,38 +116,36 @@ export function registerAssetProtocol(userDataRoot: string): void {
       }
 
       const { database } = getAppContext()
-      let location = findAssetLocation(database.db, assetId)
-      if (!location) {
-        // 本机没有这张原图：从备份地址按需取回一次（只下这一张）
-        const fetched = await materializeAsset(assetId)
-        if (fetched) {
-          return await fileResponse(fetched)
-        }
-        return new Response(null, { status: 404 })
-      }
-
+      const candidates = findAssetLocations(database.db, assetId)
+      const sha256 = candidates[0]?.sha256 ?? (wantsThumbnail ? null : getAsset(database.db, assetId)?.sha256)
+      if (!sha256) return new Response(null, { status: 404 })
       const settings = readSettings(database.db)
       const previewCacheRoot = resolvePreviewCacheRoot({
         libraryRoot: settings.libraryRoot ?? '',
         userDataRoot
       })
 
-      let originalPath: string
-      try {
-        originalPath = await resolveExistingAssetPath(location.rootPath, location.relativePath)
-      } catch (error) {
-        // 索引里有、文件却不在了（删过本地副本）：按需取回后再给
-        const fetched = await materializeAsset(assetId)
-        if (!fetched) throw error
-        originalPath = fetched
-      }
+      const size: PreviewSize = wantsMini ? 'mini' : 'preview'
+      const previewPath = previewAbsolutePath(previewCacheRoot, sha256, size)
+      if (wantsThumbnail && existsSync(previewPath)) return await imageResponse(previewPath, request)
 
-      if (wantsThumbnail) {
-        const size: PreviewSize = wantsMini ? 'mini' : 'preview'
-        // 1) 自建预览：尺寸与体积都优于 Steam 缩略图，且恢复出来的图库也有
-        const previewPath = previewAbsolutePath(previewCacheRoot, location.sha256, size)
-        if (existsSync(previewPath)) {
-          return await fileResponse(previewPath)
+      let originalPath: string | null = null
+      let location: AssetLocation | undefined
+      for (const candidate of candidates) {
+        originalPath = await resolveExistingAssetPath(candidate.rootPath, candidate.relativePath).catch(() => null)
+        if (originalPath) {
+          location = candidate
+          break
+        }
+      }
+      if (!originalPath && !wantsThumbnail) originalPath = await materializeAsset(assetId)
+      if (!originalPath) return new Response(null, { status: 404 })
+
+      if (wantsThumbnail && location) {
+
+        if (extname(originalPath).toLowerCase() === '.tga') {
+          const preview = await generateAssetPreview({ cacheRoot: previewCacheRoot, sha256, sourcePath: originalPath, size })
+          if (preview) return await imageResponse(previewPath, request)
         }
 
         // 记录"用户正在浏览"，队列据此决定让出多少时间
@@ -162,14 +175,14 @@ export function registerAssetProtocol(userDataRoot: string): void {
               location.rootPath,
               thumbnailPathFor(location.relativePath)
             )
-            return await fileResponse(thumbnailPath)
+            return await imageResponse(thumbnailPath, request)
           } catch {
             // 缩略图不可用时回退原图
           }
         }
       }
 
-      return await fileResponse(originalPath)
+      return await imageResponse(await compatibleImagePath(originalPath, previewCacheRoot, sha256), request)
     } catch (error) {
       if (error instanceof AppError) {
         // 只记录原因类别，不回传路径或堆栈

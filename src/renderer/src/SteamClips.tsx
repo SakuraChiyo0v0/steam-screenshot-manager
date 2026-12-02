@@ -3,7 +3,7 @@ import { ArrowClockwiseIcon, DownloadSimpleIcon, FilmStripIcon, FolderOpenIcon, 
 import { formatMediaTime, mediaRange, parseMediaTime, type SteamClipCatalog, type SteamClipPlayback, type SteamClipSummary, type SteamFragmentStream, type SteamMediaKind } from '@shared/steam-clip'
 import { call } from './api'
 import { Modal } from './Modal'
-import { streamStart, streamSteamVideo } from './steam-fragment-player'
+import { streamStart, streamSteamVideo, type SteamPlaybackProblem } from './steam-fragment-player'
 import { formatCapturedAt } from './view-model'
 import './steam-recording.css'
 
@@ -42,13 +42,22 @@ function FragmentPlayer({ clip, revision, stream, initialTime, onFallback }: {
   onFallback: (position: number) => void
 }) {
   const video = useRef<HTMLVideoElement>(null)
+  const playback = useRef<ReturnType<typeof streamSteamVideo> | null>(null)
+  const [problem, setProblem] = useState<SteamPlaybackProblem | null>(null)
   const [position, setPosition] = useState(initialTime)
   const fallback = useEffectEvent(onFallback)
   const start = streamStart(stream)
 
   useEffect(() => {
     const element = video.current
-    if (element) return streamSteamVideo(element, clip.id, revision, stream, () => fallback(Math.max(0, element.currentTime - start)), initialTime)
+    if (!element) return
+    const controls = streamSteamVideo(element, clip.id, revision, stream,
+      () => fallback(Math.max(0, element.currentTime - start)), setProblem, initialTime)
+    playback.current = controls
+    return () => {
+      playback.current = null
+      controls.dispose()
+    }
   }, [clip.id, revision, stream, start, initialTime])
 
   return (
@@ -65,11 +74,13 @@ function FragmentPlayer({ clip, revision, stream, initialTime, onFallback }: {
             if (video.current && video.current.readyState > 0) {
               const time = Number(event.currentTarget.value)
               setPosition(time)
-              video.current.currentTime = start + time
+              playback.current?.seek(time)
             }
           }} />
         <span>{formatMediaTime(stream.duration)}</span>
       </label>
+      {problem && <p role="alert">{problem.message}</p>}
+      {problem?.retryable && <button onClick={() => playback.current?.retry()}>重试读取</button>}
     </>
   )
 }

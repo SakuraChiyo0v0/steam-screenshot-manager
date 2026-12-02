@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   ImagesIcon,
   FilmStripIcon,
@@ -32,6 +32,7 @@ import {
   InfoIcon,
   WrenchIcon
 } from '@phosphor-icons/react'
+import type { ListAssetsPayload } from '@shared/ipc'
 import { parseInlineMarkdown, parseReleaseNotes, type InlineToken } from '@shared/changelog'
 import type {
   AccountSummaryDto,
@@ -45,7 +46,6 @@ import type {
   RemoteStateDto,
   RemoteTargetDto,
   RegisteredSourceDto,
-  ScanProgressDto,
   UpdateStateDto,
   ScanStatusDto,
   Settings
@@ -184,6 +184,11 @@ export function App() {
   const [stats, setStats] = useState<LibraryStatsDto | null>(null)
   const [games, setGames] = useState<GalleryGameDto[]>([])
   const [assets, setAssets] = useState<GalleryAssetDto[]>([])
+  const [dateFrom, setDateFrom] = useState('')
+  const [dateTo, setDateTo] = useState('')
+  const [selecting, setSelecting] = useState(false)
+  const [selection, setSelection] = useState<ReadonlySet<string>>(new Set())
+  const [exportingSelection, setExportingSelection] = useState(false)
   const [nextCursor, setNextCursor] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
@@ -203,7 +208,8 @@ export function App() {
   const [scanAccounts, setScanAccounts] = useState<string[]>([])
   const [scanSourceId, setScanSourceId] = useState<string | null>(null)
 
-  const [viewer, setViewer] = useState<{ items: ViewerItem[]; index: number } | null>(null)
+  const [viewer, setViewer] = useState<ViewerItem['id'] | null>(null)
+  const loadingPage = useRef<{ token: number; cursor: string } | null>(null)
   const [toast, setToast] = useState('')
   const [remoteState, setRemoteState] = useState<RemoteStateDto | null>(null)
   const [targets, setTargets] = useState<RemoteTargetDto[]>([])
@@ -260,7 +266,7 @@ export function App() {
   }
 
   const assetSort = sort === 'oldest' ? 'captured-asc' : 'captured-desc'
-  const filtered = search.trim().length > 0 || accountFilter !== null || installedFilter !== 'all'
+  const filtered = search.trim().length > 0 || accountFilter !== null || installedFilter !== 'all' || Boolean(dateFrom || dateTo)
 
   useEffect(() => {
     const query = matchMedia('(prefers-color-scheme: dark)')
@@ -341,24 +347,17 @@ export function App() {
     if (!api) {
       return
     }
-    api.onScanProgress((progress: ScanProgressDto) => {
-      setScanStatus((current) => ({
-        running: true,
-        sourceId: progress.sourceId,
-        phase: progress.phase,
-        processed: progress.processed,
-        total: progress.total,
-        currentFile: progress.currentFile,
-        failed: progress.failed,
-        startedAt: current?.startedAt ?? null,
-        finishedAt: null,
-        cancelled: false,
-        errorCode: null,
-        errorMessage: null
-      }))
+    api.onScanProgress((status) => {
+      setScanStatus(status)
+      if (!status.running) void refreshMeta().catch(() => {})
     })
-    return () => api.offScanProgress()
-  }, [])
+    api.onRestoreProgress((status) => {
+      if (!status.running && status.phase === 'restoring' && status.restored > 0) {
+        void refreshMeta().catch(() => {})
+      }
+    })
+    return () => { api.offScanProgress(); api.offRestoreProgress() }
+  }, [refreshMeta])
 
   /**
    * 预览就绪事件：这张图之前可能因为还没有预览而回退到原图，
@@ -373,6 +372,7 @@ export function App() {
           ? IMAGE_FAILURE_KEYS.thumbnail(payload.assetId)
           : IMAGE_FAILURE_KEYS.original(payload.assetId)
       setImageAttempts((current) => ({ ...current, [key]: (current[key] ?? 0) + 1 }))
+      setFailedImages((current) => withoutFailedImage(current, key))
     })
     return () => api.offPreviewReady()
   }, [])
@@ -473,8 +473,25 @@ export function App() {
     }
   }
 
+  const galleryQuery = useMemo<ListAssetsPayload>(() => ({
+    gameKey: gameId,
+    query: search,
+    installed: installedParam,
+    accountKey: accountFilter,
+    sort: assetSort,
+    capturedFrom: dateFrom || undefined,
+    capturedTo: dateTo || undefined,
+    limit: PAGE_SIZE
+  }), [gameId, search, installedParam, accountFilter, assetSort, dateFrom, dateTo])
+  const loadedGalleryQuery = useRef<typeof galleryQuery | null>(null)
+
+  useLayoutEffect(() => {
+    // 查询条件改变后，旧游标和仍在执行的请求立即失效。
+    requestToken.current += 1
+  }, [page, galleryQuery])
+
   const refreshLibrary = useCallback(async () => {
-    if (!hasApi) return
+    if (!hasApi || (page !== 'library' && page !== 'all')) return
     const token = requestToken.current + 1
     requestToken.current = token
 
@@ -494,17 +511,11 @@ export function App() {
         setNextCursor(null)
       } else {
         const result = await call((api) =>
-          api.listAssets({
-            gameKey: gameId,
-            query: search,
-            installed: installedParam,
-            accountKey: accountFilter,
-            sort: assetSort,
-            limit: PAGE_SIZE
-          })
+          api.listAssets(galleryQuery)
         )
         if (token !== requestToken.current) return
         // 新查询用返回结果整体替换，不做追加
+        loadedGalleryQuery.current = galleryQuery
         setAssets([...result.items])
         setNextCursor(result.nextCursor)
       }
@@ -516,7 +527,7 @@ export function App() {
         setLoading(false)
       }
     }
-  }, [hasApi, page, gameId, search, installedParam, accountFilter, assetSort])
+  }, [hasApi, page, galleryQuery, gameId, search, installedParam, accountFilter])
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -531,24 +542,19 @@ export function App() {
    * 三处保护：loadingMore 阻止并发、请求序号丢弃过期响应、按 assetId 去重。
    */
   const loadMore = useCallback(async () => {
-    if (!nextCursor || !hasApi || loadingMore) return
+    if (!nextCursor || !hasApi || loadingMore || loading || loadedGalleryQuery.current !== galleryQuery) return
 
     const token = requestToken.current
     const cursor = nextCursor
+    if (loadingPage.current?.token === token && loadingPage.current.cursor === cursor) return
+    const request = { token, cursor }
+    loadingPage.current = request
     setLoadingMore(true)
     setLoadMoreError(null)
 
     try {
       const result = await call((api) =>
-        api.listAssets({
-          gameKey: gameId,
-          query: search,
-          installed: installedParam,
-          accountKey: accountFilter,
-          sort: assetSort,
-          cursor,
-          limit: PAGE_SIZE
-        })
+        api.listAssets({ ...galleryQuery, cursor })
       )
       if (token !== requestToken.current) return
       setAssets((current) => mergeAssetPages(current, result.items))
@@ -557,20 +563,12 @@ export function App() {
       if (token !== requestToken.current) return
       setLoadMoreError(errorMessage(error))
     } finally {
+      if (loadingPage.current === request) loadingPage.current = null
       if (token === requestToken.current) {
         setLoadingMore(false)
       }
     }
-  }, [
-    nextCursor,
-    hasApi,
-    loadingMore,
-    gameId,
-    search,
-    installedParam,
-    accountFilter,
-    assetSort
-  ])
+  }, [nextCursor, galleryQuery, hasApi, loading, loadingMore])
 
   /**
    * 滚动到底自动加载下一页。
@@ -593,6 +591,7 @@ export function App() {
       if (!node) {
         return
       }
+      if (loadedGalleryQuery.current !== galleryQuery) return
       const rect = node.getBoundingClientRect()
       if (rect.top - window.innerHeight < 600) {
         void loadMoreRef.current()
@@ -605,12 +604,19 @@ export function App() {
       window.removeEventListener('scroll', check, { capture: true })
       window.removeEventListener('resize', check)
     }
-  }, [nextCursor])
+  }, [galleryQuery, nextCursor, loading])
+
+  useEffect(() => {
+    setSelection(new Set())
+    setSelecting(false)
+  }, [page, gameId, search, installedParam, accountFilter, dateFrom, dateTo])
 
   const navigate = (next: Page) => {
     setPage(next)
     setGameId(null)
     setSearch('')
+    setDateFrom('')
+    setDateTo('')
     // 排序按各自记忆保留，不再每次重置
     setDiagnostics(false)
   }
@@ -650,6 +656,11 @@ export function App() {
   )
 
   const viewerItems = useMemo(() => assets.map(toViewerItem), [assets])
+  const refreshViewerAsset = useCallback((assetId: string) => {
+    void call((api) => api.getAsset({ assetId })).then((asset) => {
+      setAssets((current) => current.map((item) => item.assetId === assetId ? asset : item))
+    }).catch(() => {})
+  }, [])
   const selectedGame = games.find((game) => game.gameKey === gameId) ?? null
   const accountOptions = useMemo(
     () =>
@@ -679,16 +690,20 @@ export function App() {
     }
   }
 
-  const addSource = async (paths?: string[]) => {
+  const addSource = async (paths?: string[], kind?: 'image-folder') => {
     try {
-      const next = await call((api) => api.addSource(paths && paths.length > 0 ? { paths } : undefined))
+      const next = await call((api) => api.addSource({ paths, kind }))
+      const added = next.find((source) => !sources.some((old) => old.sourceId === source.sourceId))
       setSources(next)
       const roots = await call((api) => api.discoverSources())
       setDiscovered(roots)
-      if (next[0] && !scanSourceId) {
+      if (added) {
+        setScanSourceId(added.sourceId)
+        setScanAccounts([])
+        setToast('已登记来源，可以开始扫描。')
+      } else if (next[0] && !scanSourceId) {
         setScanSourceId(next[0].sourceId)
       }
-      setToast(`已登记 ${next.length} 个来源。`)
     } catch (error) {
       setToast(errorMessage(error))
     }
@@ -920,8 +935,24 @@ export function App() {
 
   const clearFilters = () => {
     setSearch('')
+    setDateFrom('')
+    setDateTo('')
     setAccountFilter(null)
     setInstalledFilter('all')
+  }
+
+  const exportSelection = async () => {
+    setExportingSelection(true)
+    try {
+      const { targetDir } = await call((api) => api.pickExportDir())
+      if (!targetDir) return
+      const result = await call((api) => api.startExport({ targetDir, layout: 'game-year', assetIds: [...selection] }))
+      setToast(`已导出 ${result.written} 张 · 已存在 ${result.skipped} 张 · 失败 ${result.failed} 张${result.cancelled ? ' · 已停止' : ''}`)
+    } catch (error) {
+      setToast(errorMessage(error))
+    } finally {
+      setExportingSelection(false)
+    }
   }
 
   /** 查询失败时的错误区：独立于列表，明确说明旧结果是否保留，并提供重试。 */
@@ -985,7 +1016,7 @@ export function App() {
       <div className="empty-state">
         <HardDrivesIcon size={42} weight="light" />
         <h2>还没有建立索引</h2>
-        <p>先登记 Steam 数据来源并执行一次扫描，索引完成后这里会显示真实截图。</p>
+        <p>登记 Steam 目录或普通截图文件夹，扫描后即可在这里查看。</p>
         {hasApi ? <button onClick={() => void openSources()}>打开数据来源</button> : null}
       </div>
     )
@@ -1067,6 +1098,8 @@ export function App() {
                 onClick={() => {
                   setGameId(null)
                   setSearch('')
+                  setDateFrom('')
+                  setDateTo('')
                   // 返回游戏库时沿用游戏库自己的排序记忆
                 }}
               >
@@ -1086,7 +1119,7 @@ export function App() {
             </h1>
             <p>
               {selectedGame
-                ? `${selectedGame.assetCount} 张截图 · ${formatBytes(selectedGame.bytes)} · ${selectedGame.gameKey}`
+                ? `${selectedGame.assetCount} 张截图 · ${formatBytes(selectedGame.bytes)} · ${selectedGame.appKeyLabel}`
                 : {
                     library: stats
                       ? `${stats.games} 款游戏 · ${stats.assets} 张截图 · ${formatBytes(stats.bytes)}`
@@ -1169,12 +1202,39 @@ export function App() {
                 )}
               </div>
             </div>
+            {!inGameLibrary && (
+              <div className="library-toolbar gallery-actions">
+                <div className="actions">
+                  <label>起始日期 <input type="date" aria-label="拍摄起始日期" value={dateFrom} max={dateTo || undefined}
+                    onChange={(event) => setDateFrom(event.target.value)} /></label>
+                  <label>结束日期 <input type="date" aria-label="拍摄结束日期" value={dateTo} min={dateFrom || undefined}
+                    onChange={(event) => setDateTo(event.target.value)} /></label>
+                  {(dateFrom || dateTo) && <button onClick={() => { setDateFrom(''); setDateTo('') }}>清除日期</button>}
+                </div>
+                <div className="actions">
+                  {selecting && <>
+                    <button disabled={loading || assets.length === 0 || loadedGalleryQuery.current !== galleryQuery}
+                      onClick={() => setSelection(new Set(assets.filter((asset) => asset.available).map((asset) => asset.assetId)))}>
+                      选中已加载
+                    </button>
+                    <button className="primary" disabled={selection.size === 0 || exportingSelection || loadedGalleryQuery.current !== galleryQuery}
+                      onClick={() => void exportSelection()}>
+                      {exportingSelection ? '导出中…' : `导出 ${selection.size} 张`}
+                    </button>
+                  </>}
+                  <button aria-pressed={selecting} onClick={() => {
+                    setSelecting(!selecting)
+                    setSelection(new Set())
+                  }}>{selecting ? '取消多选' : '多选'}</button>
+                </div>
+              </div>
+            )}
             <div className="result-toolbar">
               <span>
                 {page === 'library' && !gameId
                   ? `${visibleGames.length} 款游戏 · ${visibleGames.reduce((count, game) => count + game.assetCount, 0)} 张截图`
                   : selectedGame
-                    ? '游戏相册'
+                    ? (selectedGame.kind === 'image-folder' ? '截图文件夹' : '游戏相册')
                     : '所有游戏的截图'}
               </span>
               <div className="sort-label" ref={sortMenuRef}>
@@ -1242,6 +1302,8 @@ export function App() {
                             <img
                               src={imageSrc(coverKey, game.coverUrl!)}
                               alt={`${game.name} 最近一张截图`}
+                              loading="lazy"
+                              decoding="async"
                               onError={() => markImageFailed(coverKey)}
                             />
                           )}
@@ -1257,7 +1319,7 @@ export function App() {
                           <h2>{game.name}</h2>
                           <p>{game.keyLabel}</p>
                           <div className="card-meta">
-                            <span>{game.installed ? '已安装' : '已卸载'}</span>
+                            {game.kind !== 'image-folder' && <span>{game.installed ? '已安装' : '已卸载'}</span>}
                             <span>{game.bytesLabel}</span>
                           </div>
                         </div>
@@ -1277,7 +1339,7 @@ export function App() {
             ) : listVisible ? (
               <>
                 <div className="shot-grid">
-                  {viewerItems.map((shot, index) => {
+                  {viewerItems.map((shot) => {
                     const originalKey = IMAGE_FAILURE_KEYS.original(shot.id)
                     const originalFailed = failedImages.has(originalKey)
                     const unavailable = isAssetUnavailable(shot.available, originalFailed)
@@ -1286,13 +1348,23 @@ export function App() {
                         {/* 打开大图是卡片主体按钮；重试是并列按钮，不嵌套在按钮里 */}
                         <button
                           className="card-main"
-                          onClick={() => setViewer({ items: viewerItems, index })}
+                          disabled={selecting && (!shot.available || loadedGalleryQuery.current !== galleryQuery)}
+                          aria-pressed={selecting ? selection.has(shot.id) : undefined}
+                          onClick={() => {
+                            if (!selecting) { setViewer(shot.id); return }
+                            setSelection((current) => {
+                              const next = new Set(current)
+                              if (next.has(shot.id)) next.delete(shot.id)
+                              else next.add(shot.id)
+                              return next
+                            })
+                          }}
                         >
                           <div className="card-image">
                             {unavailable ? (
                               <div className="card-missing">
                                 <WarningCircleIcon size={20} weight="light" />
-                                <span>原图不可用</span>
+                                <span>{shot.backedUp ? '打开后从备份取回' : '原图不可用'}</span>
                               </div>
                             ) : (
                               <img
@@ -1303,14 +1375,14 @@ export function App() {
                                 onError={() => markImageFailed(originalKey)}
                               />
                             )}
-                            <span className="card-open">
-                              <ImagesIcon size={20} />
-                            </span>
+                            {selecting ? <span className="shot-select-marker" aria-hidden="true">{selection.has(shot.id) ? '✓' : '○'}</span> : (
+                              <span className="card-open"><ImagesIcon size={20} /></span>
+                            )}
                           </div>
                           <div className="shot-caption">
                             <strong>{shot.title}</strong>
                             <span>
-                              {unavailable ? '原图不可用' : gameId ? shot.date : shot.gameName}
+                              {unavailable ? (shot.backedUp ? '已备份' : '原图不可用') : gameId ? shot.date : shot.gameName}
                             </span>
                           </div>
                         </button>
@@ -1735,15 +1807,18 @@ export function App() {
               </button>
             </div>
             <p className="muted">
-              扫描只读取 Steam 目录下的截图并建立索引，不会复制、移动或修改任何来源文件。
+              扫描只读。Steam 目录按游戏归类，普通截图文件夹各自成为一个相册。
             </p>
 
             <div className="section-heading">
               <h3>已登记来源</h3>
-              <button onClick={() => void addSource()}>添加目录</button>
+              <div className="actions">
+                <button onClick={() => void addSource()}>添加 Steam 目录</button>
+                <button onClick={() => void addSource(undefined, 'image-folder')}>添加截图文件夹</button>
+              </div>
             </div>
             {sources.length === 0 ? (
-              <p className="panel-note">还没有登记来源。可以添加 Steam 安装目录或数据目录。</p>
+              <p className="panel-note">可以添加 Steam 数据目录或普通截图文件夹。</p>
             ) : (
               <div className="collect-list">
                 {sources.map((source) => (
@@ -1760,7 +1835,7 @@ export function App() {
                     <span>
                       {source.rootPath}
                       <small>
-                        {source.accountKeys.length} 个账号 ·{' '}
+                        {source.kind === 'image-folder' ? '截图文件夹' : `${source.accountKeys.length} 个账号`} ·{' '}
                         {source.lastScanStatus ? `上次扫描：${source.lastScanStatus}` : '尚未扫描'}
                         {source.lastScanAt
                           ? ` · ${source.lastScanAt.slice(0, 16).replace('T', ' ')}`
@@ -1866,8 +1941,19 @@ export function App() {
         />
       )}
 
-      {viewer && (
-        <Viewer items={viewer.items} initialIndex={viewer.index} onClose={() => setViewer(null)} />
+      {viewer !== null && viewerItems.some((item) => item.id === viewer) && (
+        <Viewer
+          key={viewer}
+          items={viewerItems}
+          previewVersions={imageAttempts}
+          initialId={viewer}
+          canLoadMore={nextCursor !== null}
+          loadingMore={loadingMore}
+          loadMoreError={loadMoreError}
+          onLoadMore={loadMore}
+          onLocalCopy={refreshViewerAsset}
+          onClose={() => setViewer(null)}
+        />
       )}
 
       {toast && (

@@ -168,7 +168,8 @@ function safeReadDir(path: string): string[] {
   }
 }
 
-function gameKind(gameKey: string): 'steam' | 'non-steam' {
+function gameKind(gameKey: string): 'steam' | 'non-steam' | 'image-folder' {
+  if (gameKey.startsWith('folder-')) return 'image-folder'
   return gameKey.startsWith('shortcut-') ? 'non-steam' : 'steam'
 }
 

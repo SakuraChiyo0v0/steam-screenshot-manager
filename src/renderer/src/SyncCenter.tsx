@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from 'react'
 import { ArrowClockwiseIcon, CheckCircleIcon, CloudArrowUpIcon, GameControllerIcon, WarningCircleIcon } from '@phosphor-icons/react'
 import { describeError } from '@shared/messages'
-import type { JobSummaryDto, RemoteTargetDto, SyncStepDto, SyncSummaryDto } from '@shared/types'
+import type { RemoteTargetDto, SyncStepDto, SyncSummaryDto } from '@shared/types'
 import { call, getApi } from './api'
+import { RemoteToLibrary } from './RemoteToLibrary'
 import { JobCenter } from './JobCenter'
 import { SettingsCard, SettingsGroup } from './SettingsUI'
 
@@ -19,8 +20,9 @@ import { SettingsCard, SettingsGroup } from './SettingsUI'
 export function SyncCenter() {
   const [summary, setSummary] = useState<SyncSummaryDto | null>(null)
   const [targets, setTargets] = useState<RemoteTargetDto[]>([])
-  const [, setJobs] = useState<JobSummaryDto[]>([])
   const [running, setRunning] = useState(false)
+  const [syncRunning, setSyncRunning] = useState(false)
+  const [stopping, setStopping] = useState(false)
   const [note, setNote] = useState('')
   const [steps, setSteps] = useState<readonly SyncStepDto[]>([])
   const [error, setError] = useState('')
@@ -35,6 +37,8 @@ export function SyncCenter() {
     setTargets(nextTargets)
   }, [])
 
+  const refreshAfterJob = useCallback(() => void refresh().catch(() => {}), [refresh])
+
   useEffect(() => {
     void refresh().catch((failure) => setError(failure instanceof Error ? failure.message : String(failure)))
   }, [refresh])
@@ -45,27 +49,26 @@ export function SyncCenter() {
     let wasRunning = false
     const tick = async () => {
       try {
-        const list = await call((api) => api.listJobs())
-        setJobs(list)
-        const busy = list.some((job) => job.running && (job.id === 'scan' || job.id === 'upload' || job.id === 'restore' || job.id === 'steamRestore'))
+        const [list, state] = await Promise.all([
+          call((api) => api.listJobs()),
+          call((api) => api.getSyncAllState())
+        ])
+        const busy = state.running || list.some((job) => job.running && (job.id === 'scan' || job.id === 'upload' || job.id === 'restore' || job.id === 'steamRestore'))
         setRunning(busy)
-        if (wasRunning && !busy) {
-          // 跑完了：取这一轮的结果并刷新数字
-          void call((api) => api.getSyncAllState())
-            .then((state) => {
-              if (!state) return
-              setSteps(state.steps)
-              setNote(
-                `推出去 ${state.backedUp} 张 · 取回来 ${state.pulled} 张 · ${
-                  state.writtenBack < 0 ? '写回 Steam：跳过' : `写回 Steam ${state.writtenBack} 张`
-                }`
-              )
-              const bad = state.steps.filter((step) => !step.ok)
-              setError(bad.length > 0 ? bad.map((step) => step.detail).join('；') : '')
-            })
-            .catch(() => {})
-          void refresh()
+        setSyncRunning(state.running)
+        if (!state.running) setStopping(false)
+        if (!state.running && state.last) {
+          const result = state.last
+          setSteps(result.steps)
+          setNote(`${result.cancelled ? '同步已停止 · ' : ''}推出去 ${result.backedUp} 张 · 取回来 ${result.pulled} 张 · ${
+            result.writtenBack < 0 ? '写回 Steam：跳过' : `写回 Steam ${result.writtenBack} 张`
+          }`)
         }
+        if (state.error) {
+          setNote('')
+          setError(state.error)
+        }
+        if (wasRunning && !busy) void refresh().catch(() => {})
         wasRunning = busy
       } catch {
         // 忽略：下一轮再看
@@ -87,6 +90,8 @@ export function SyncCenter() {
         setError(ack.error ?? '同步没能启动')
         return
       }
+      setRunning(true)
+      setSyncRunning(true)
       setNote('已开始同步，进度看上面的任务条')
     } catch (failure) {
       setError(describeError(failure instanceof Error ? failure.message : String(failure)))
@@ -101,22 +106,32 @@ export function SyncCenter() {
   return (
     <div className="settings-page sync-stack">
       {/* 进度只在这一页显示；离开页面任务照常跑，回来还能看到 */}
-      <JobCenter onFinished={() => void refresh()} />
+      <JobCenter onFinished={refreshAfterJob} />
 
       <SettingsGroup title="同步">
         <SettingsCard
           icon={<GameControllerIcon {...big} />}
-          title={`Steam 里 ${total} 张截图`}
+          title={`图库里 ${total} 张截图`}
           description={
             addressCount === 0
               ? '还没有备份地址：先去设置里加一个（本机盘、NAS 共享或 WebDAV 都行）'
               : `会推到 ${addressCount} 个备份地址，同时把备份里有、本机没有的取回来。只做并集：哪边都不会因为另一边少了而删除`
           }
         >
-          <button className="primary" disabled={running || addressCount === 0} onClick={() => void startSync()}>
-            {!running && <ArrowClockwiseIcon size={16} />}
-            {running ? '正在同步…' : '一键同步（双向）'}
-          </button>
+          {syncRunning ? (
+            <button disabled={stopping} onClick={() => {
+              setStopping(true)
+              void call((api) => api.cancelSyncAll()).catch((failure) => {
+                setStopping(false)
+                setError(failure instanceof Error ? failure.message : String(failure))
+              })
+            }}>{stopping ? '正在停止…' : '停止本轮同步'}</button>
+          ) : (
+            <button className="primary" disabled={running || addressCount === 0} onClick={() => void startSync()}>
+              {!running && <ArrowClockwiseIcon size={16} />}
+              {running ? '任务进行中…' : '一键同步（双向）'}
+            </button>
+          )}
         </SettingsCard>
         {note ? (
           <p className="set-meta set-ok" role="status">
@@ -141,6 +156,10 @@ export function SyncCenter() {
           </p>
         )}
       </SettingsGroup>
+
+      {targets.length > 0 && (
+        <RemoteToLibrary targets={targets} disabled={running} onDone={refreshAfterJob} />
+      )}
 
       <SettingsGroup
         title="备份地址"

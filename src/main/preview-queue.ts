@@ -1,21 +1,14 @@
 /**
  * 预览生成队列（主进程）。
  *
- * nativeImage 的解码是同步的，所以策略要分两种情况：
- *
- * 1. **用户正在看的那几张**：请求量少时直接同步生成（单张解码约 50ms，察觉不到），
- *    这样首屏就是清晰的，而不是先给一张 200px 的 Steam 缩略图。
- * 2. **其余图片**：立即返回可用的小图，同时把缺预览的资产放进队列，
- *    **插到队首**优先处理（可见的图不应该排在两千条预热任务后面），
- *    生成完成后通过 preview:ready 事件让界面自动换成清晰版本。
- *
- * 队列占空比随负载自适应：最近没有图片请求（用户在读、没在翻）就快跑；
- * 有请求在流动就让出时间，保证界面与协议响应不被拖住。
+ * 交互请求优先于后台预热。可用原图或 Steam 缩略图先显示，预览生成后通知界面换图。
+ * 用户浏览时队列在两次解码之间让出主进程，空闲时加快补齐缓存。
  */
 
 import { BrowserWindow } from 'electron'
 import { IPC_EVENTS } from '@shared/ipc'
-import { generatePreview, hasPreview, type PreviewSize } from '@core/library/previews'
+import { generateAssetPreviews } from './image-compatibility'
+import { hasPreview, type PreviewSize } from '@core/library/previews'
 import { resolveExistingAssetPath } from '@core/library/asset-paths'
 
 
@@ -124,31 +117,21 @@ class PreviewQueue {
         try {
           const sourcePath = await resolveExistingAssetPath(task.sourceRoot, task.relativePath)
           const startedAt = Date.now()
-          const result = generatePreview({
+          const other = size === 'preview' ? 'mini' : 'preview'
+          const sizes: PreviewSize[] = hasPreview(task.cacheRoot, task.sha256, other) ? [size] : [size, other]
+          const results = await generateAssetPreviews({
             cacheRoot: task.cacheRoot,
             sha256: task.sha256,
             sourcePath,
-            size
+            sizes
           })
           busyMs = Date.now() - startedAt
+          if (results[0]) this.generated += 1
+          else this.failed += 1
 
-          if (result) {
-            this.generated += 1
-            if (result.created) {
-              broadcastPreviewReady({ assetId: task.assetId, size })
-              // 顺带把另一个尺寸也从同一张已解码的图生成出来，省一次 4K 解码
-              const other: PreviewSize = size === 'preview' ? 'mini' : 'preview'
-              if (!hasPreview(task.cacheRoot, task.sha256, other)) {
-                generatePreview({
-                  cacheRoot: task.cacheRoot,
-                  sha256: task.sha256,
-                  sourcePath,
-                  size: other
-                })
-              }
-            }
-          } else {
-            this.failed += 1
+          // 同一份解码结果生成网格和查看器需要的两个尺寸。
+          for (const [index, result] of results.entries()) {
+            if (result?.created) broadcastPreviewReady({ assetId: task.assetId, size: sizes[index]! })
           }
         } catch {
           this.failed += 1

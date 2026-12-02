@@ -2,6 +2,8 @@ import http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { describe, expect, it } from 'vitest'
 import { AppError } from '@shared/errors'
+import { buildRecord, libraryRootPath } from '@core/sync/library-remote'
+import { listRemoteRecords } from '@core/sync/restore'
 import {
   DavClient,
   basicAuthHeader,
@@ -12,6 +14,77 @@ import {
   probeDavBases,
   splitDavUrl
 } from '@core/sync/webdav'
+
+describe('备份清单按远端版本复用记录', () => {
+  it('只重读新增或修改的记录，也会发现删除和坏记录', async () => {
+    const libraryId = '0f0f0f0f-1111-4222-8333-444444444444'
+    const records = `/share/${libraryRootPath(libraryId)}/records`
+    const device = `${records}/dev-1`
+    const month = `${device}/2026-06`
+    const downloads: string[] = []
+    const files = new Map<string, { etag?: string; body: string }>()
+    const put = (name: string, etag?: string) => {
+      const sha256 = 'a'.repeat(64)
+      const record = buildRecord({
+        libraryId, recordId: name, deviceId: 'dev-1', accountKey: 'steam-1', gameKey: 'steam-10',
+        gameName: '测试相册', originalFilename: `${name}.jpg`, sha256, bytes: 77, ext: '.jpg',
+        width: null, height: null, capturedAt: null, captureTimeSource: 'unknown',
+        importedAt: '2026-06-01T00:00:00.000Z',
+        objectKey: `${libraryRootPath(libraryId)}/originals/steam-1/steam-10/dev-1/upload/${sha256}.jpg`
+      })
+      files.set(`${name}.json`, { etag, body: JSON.stringify(record) })
+    }
+    const row = (path: string, directory: boolean, etag?: string) =>
+      `<D:response><D:href>${path}</D:href><D:propstat><D:prop>` +
+      `<D:resourcetype>${directory ? '<D:collection/>' : ''}</D:resourcetype>` +
+      (etag ? `<D:getetag>&quot;${etag}&quot;</D:getetag>` : '') +
+      '</D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>'
+
+    const server = http.createServer((request, response) => {
+      const path = request.url ?? ''
+      if (request.method === 'PROPFIND') {
+        const children = path === records ? row(device, true)
+          : path === device ? row(month, true)
+          : [...files].map(([name, file]) => row(`${month}/${name}`, false, file.etag)).join('')
+        response.writeHead(207, { 'content-type': 'application/xml' })
+        response.end(`<D:multistatus xmlns:D="DAV:">${row(path, true)}${children}</D:multistatus>`)
+        return
+      }
+      const name = path.slice(path.lastIndexOf('/') + 1)
+      downloads.push(name)
+      const file = files.get(name)
+      response.writeHead(file ? 200 : 404, { 'content-type': 'application/json' })
+      response.end(file?.body)
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    const client = new DavClient({
+      baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+      rootPath: 'share', credential: { username: '', password: '' }
+    })
+    try {
+      put('stable', 'v1')
+      put('removed', 'v1')
+      put('changed', 'v1')
+      put('no-version')
+      const first = await listRemoteRecords(client, libraryId, { previousVersions: new Map() })
+      expect(first.records).toHaveLength(4)
+      expect(first.versions.size).toBe(3)
+      downloads.length = 0
+      files.delete('removed.json')
+      put('changed', 'v2')
+      put('added', 'v1')
+      files.set('broken.json', { body: 'null' })
+      const second = await listRemoteRecords(client, libraryId, { previousVersions: first.versions })
+      expect(second.records.map((record) => record.recordId).sort()).toEqual(['added', 'changed', 'no-version', 'stable'])
+      expect(second.invalidRecords).toBe(1)
+      expect(downloads.sort()).toEqual(['added.json', 'broken.json', 'changed.json', 'no-version.json'])
+      expect(second.versions.has(`${libraryRootPath(libraryId)}/records/dev-1/2026-06/removed.json`)).toBe(false)
+    } finally {
+      server.closeAllConnections()
+      await new Promise<void>((resolve) => server.close(() => resolve()))
+    }
+  })
+})
 
 describe('远端路径拼接', () => {
   it('把根路径与相对路径拼成编码后的绝对路径', () => {

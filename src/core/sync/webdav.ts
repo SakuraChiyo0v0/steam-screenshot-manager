@@ -488,7 +488,7 @@ export class DavClient {
       method: 'PROPFIND',
       relativePath,
       headers: { depth: '1', 'content-type': 'application/xml' },
-      bodyText: '<?xml version="1.0"?><propfind xmlns="DAV:"><prop><resourcetype/><getcontentlength/><getlastmodified/></prop></propfind>',
+      bodyText: '<?xml version="1.0"?><propfind xmlns="DAV:"><prop><resourcetype/><getcontentlength/><getlastmodified/><getetag/></prop></propfind>',
       expectDav: true
     })
     if (response.status === 404 || response.text.length === 0) {
@@ -730,13 +730,16 @@ export function parseMultistatusEntries(
     const modifiedRaw = modifiedMatch ? decodeXmlEntities(modifiedMatch[1]!.trim()) : ''
     const modified = modifiedRaw.length > 0 ? Date.parse(modifiedRaw) : Number.NaN
 
+    const etagMatch = /<(?:(?:[\w-]+):)?getetag\b[^>]*>([\s\S]*?)<\/(?:(?:[\w-]+):)?getetag\s*>/.exec(block)
+    const etag = etagMatch && decodeXmlEntities(etagMatch[1]!.trim())
     const segments = relative.split('/')
     entries.push({
       name: segments[segments.length - 1] ?? relative,
       path: relative,
       isDir,
       size: Number.isFinite(size) && size >= 0 ? size : null,
-      modifiedAt: Number.isFinite(modified) ? new Date(modified).toISOString() : null
+      modifiedAt: Number.isFinite(modified) ? new Date(modified).toISOString() : null,
+      ...(etag && /^"[^"\r\n]+"$/.test(etag) ? { etag } : {})
     })
   }
 

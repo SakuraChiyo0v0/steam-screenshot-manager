@@ -7,6 +7,7 @@
  */
 
 import { randomUUID } from 'node:crypto'
+import { validateImageFolder } from '@core/library/scan-image-folder'
 import { app, BrowserWindow, dialog, ipcMain, net } from 'electron'
 import { AppError, ok, toErr } from '@shared/errors'
 import { IPC_CHANNELS, IPC_EVENTS } from '@shared/ipc'
@@ -29,7 +30,7 @@ import type {
   JobSummaryDto,
   RemoteBrowseDto,
   RemoteTargetDto,
-  SyncAllResultDto,
+  SyncAllStatusDto,
   SyncSummaryDto,
   RemoteCatalogDto,
   RemoteConnectionDto,
@@ -72,7 +73,7 @@ import { assetUrl, miniUrl, thumbnailUrl } from './asset-protocol'
 import { importLibraryIndex } from '@core/library/import'
 import type { SqliteDatabase } from '@core/db/sqlite'
 import { cancelJob, listJobs } from './jobs'
-import { getSyncAllState, startSyncAll } from './sync-all'
+import { cancelSyncAll, getSyncAllState, startSyncAll } from './sync-all'
 import { getAppContext } from './app-context'
 import { applyLoginItem } from './login-item'
 import { rescheduleAutoCollect } from './auto-collect'
@@ -163,12 +164,12 @@ function steamKeyStatus(db: SqliteDatabase, dataDir: string): SteamKeyStatusDto 
 }
 
 function toRegisteredSource(row: SourceRow): RegisteredSourceDto {
-  const inspection = inspectRoot(row.rootPath, 'manual')
+  const accounts = row.kind === 'image-folder' ? [] : inspectRoot(row.rootPath, 'manual').accounts
   return {
     sourceId: row.sourceId,
     rootPath: row.rootPath,
     kind: row.kind,
-    accountKeys: inspection.accounts.map((account) => accountKeyFor(account.accountId)),
+    accountKeys: accounts.map((account) => accountKeyFor(account.accountId)),
     lastScanAt: row.lastScanAt,
     lastScanStatus: row.lastScanStatus
   }
@@ -199,7 +200,7 @@ function toGalleryGame(row: {
   return {
     gameKey: row.gameKey,
     name: row.name,
-    appKeyLabel: row.gameKey,
+    appKeyLabel: row.kind === 'image-folder' ? '截图文件夹' : row.gameKey,
     kind: row.kind,
     installed: row.installed,
     assetCount: row.assetCount,
@@ -510,14 +511,18 @@ export function registerIpcHandlers(): void {
     const { database } = getAppContext()
 
     // 可以直接传目录（例如"把发现的来源一起加进来"），也可以弹选择框一次选多个
-    const input = payload as { paths?: unknown } | undefined
+    const input = payload as { paths?: unknown; kind?: unknown } | undefined
+    if (input?.kind !== undefined && input.kind !== 'image-folder') {
+      throw new AppError('IPC_INVALID_INPUT', '截图来源类型不受支持')
+    }
+    const imageFolder = input?.kind === 'image-folder'
     let candidates: string[] = Array.isArray(input?.paths)
       ? input.paths.filter((item): item is string => typeof item === 'string')
       : []
 
     if (candidates.length === 0) {
       const picked = await dialog.showOpenDialog({
-        title: '选择 Steam 数据根目录（可以一次选多个）',
+        title: imageFolder ? '选择普通截图文件夹' : '选择 Steam 数据根目录（可以一次选多个）',
         properties: ['openDirectory', 'multiSelections']
       })
       if (picked.canceled || picked.filePaths.length === 0) {
@@ -529,7 +534,7 @@ export function registerIpcHandlers(): void {
     const problems: string[] = []
     for (const candidate of candidates) {
       try {
-        const rootPath = validateManualRoot(candidate)
+        const rootPath = imageFolder ? await validateImageFolder(candidate) : validateManualRoot(candidate)
         const existing = listSources(database.db).find(
           (row) => row.rootPath.toLowerCase() === rootPath.toLowerCase()
         )
@@ -537,7 +542,7 @@ export function registerIpcHandlers(): void {
           insertSource(database.db, {
             sourceId: randomUUID(),
             rootPath,
-            kind: 'manual',
+            kind: imageFolder ? 'image-folder' : 'manual',
             createdAt: new Date().toISOString()
           })
         }
@@ -675,30 +680,9 @@ export function registerIpcHandlers(): void {
 
   handle(IPC_CHANNELS.syncAll, (): { started: boolean; error?: string } => startSyncAll())
 
-  handle(IPC_CHANNELS.syncAllState, (): SyncAllResultDto | null => {
-    const state = getSyncAllState()
-    if (state.error) {
-      throw new AppError('APP_INTERNAL', state.error)
-    }
-    if (!state.last) {
-      return null
-    }
-    const result = state.last
-    return {
-      sources: result.sources,
-      targets: result.targets,
-      backedUp: result.backedUp,
-      failed: result.failed,
-      pulled: result.pulled,
-      writtenBack: result.writtenBack,
-      steps: result.steps.map((step) => ({
-        step: step.step,
-        ok: step.ok,
-        count: step.count,
-        detail: step.detail
-      }))
-    }
-  })
+  handle(IPC_CHANNELS.syncAllCancel, () => { cancelSyncAll(); return null })
+
+  handle(IPC_CHANNELS.syncAllState, (): SyncAllStatusDto => getSyncAllState())
 
   handle(IPC_CHANNELS.jobsList, (): JobSummaryDto[] => listJobs())
 
@@ -733,7 +717,8 @@ export function registerIpcHandlers(): void {
 
   /* ---------------- 从远端恢复 ---------------- */
 
-  handle(IPC_CHANNELS.syncCatalog, async (): Promise<RemoteCatalogDto> => scanRemoteCatalog())
+  handle(IPC_CHANNELS.syncCatalog, async (payload: unknown): Promise<RemoteCatalogDto> =>
+    scanRemoteCatalog(parseRestoreStart(payload).remoteId))
 
   handle(IPC_CHANNELS.restoreStart, async (payload): Promise<RestoreSummaryDto> => {
     return runRestore(parseRestoreStart(payload))

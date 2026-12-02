@@ -1,6 +1,6 @@
 import { join } from 'node:path'
 import { app } from 'electron'
-import { resolveMediaTools, verifyMediaTools } from '@core/media/ffmpeg-tools'
+import { resolveMediaTools, supportsD3d11va, verifyMediaTools } from '@core/media/ffmpeg-tools'
 
 export function appMediaTools() {
   const directory = app.isPackaged
@@ -12,8 +12,9 @@ export function appMediaTools() {
 /** 独立于数据库和窗口，供打包产物自检。 */
 export async function runMediaToolsCheck(): Promise<void> {
   try {
-    const result = await verifyMediaTools(appMediaTools())
-    process.stdout.write(`${JSON.stringify({ mode: 'check-media-tools', packaged: app.isPackaged, ...result })}\n`)
+    const tools = appMediaTools()
+    const [result, d3d11va] = await Promise.all([verifyMediaTools(tools), supportsD3d11va(tools)])
+    process.stdout.write(`${JSON.stringify({ mode: 'check-media-tools', packaged: app.isPackaged, ...result, d3d11va })}\n`)
     app.exit(0)
   } catch (error) {
     process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`)

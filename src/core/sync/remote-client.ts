@@ -34,6 +34,7 @@ export interface RemoteEntry {
   /** 文件字节数；目录为 null */
   readonly size: number | null
   readonly modifiedAt: string | null
+  readonly etag?: string
 }
 
 export interface RemoteClient {

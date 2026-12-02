@@ -40,7 +40,7 @@ function ensureIdle(): void {
 export function getSteamScreenshotTargets(): SteamScreenshotTarget[] {
   const { database } = getAppContext()
   if (process.platform !== 'win32') return []
-  return discoverSteamRoots(listSources(database.db).map(source => source.rootPath))
+  return discoverSteamRoots(listSources(database.db).filter(source => source.kind !== 'image-folder').map(source => source.rootPath))
     .filter(root => root.exists && root.readable && !root.rootPath.startsWith('\\\\') && existsSync(join(root.rootPath, 'steam.exe')))
     .map(root => {
       // 路径仅由发现接口登记，执行输入不接受任意路径。

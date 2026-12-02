@@ -11,7 +11,8 @@ import { app } from 'electron'
 import { existsSync } from 'node:fs'
 import { AppError } from '@shared/errors'
 import { resolveExistingAssetPath } from '@core/library/asset-paths'
-import { generatePreview, planPreviews, previewStats } from '@core/library/previews'
+import { generateAssetPreview } from './image-compatibility'
+import { planPreviews, previewStats } from '@core/library/previews'
 import { disposeAppContext, initAppContext } from './app-context'
 
 const PREFIX = '--build-previews='
@@ -46,7 +47,7 @@ export async function runBuildPreviews(target: string, mini = false): Promise<vo
       const candidate = candidates[index]!
       try {
         const sourcePath = await resolveExistingAssetPath(candidate.sourceRoot, candidate.relativePath)
-        const result = generatePreview({
+        const result = await generateAssetPreview({
           cacheRoot,
           sha256: candidate.sha256,
           sourcePath,

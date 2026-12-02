@@ -22,7 +22,7 @@ import { checkLibraryRoot } from '@core/settings/library-root'
 import { writeSettings } from '@core/settings/settings-store'
 import { saveCredential } from '@core/sync/credentials'
 import { validateLibraryDescriptor, libraryDescriptorPath } from '@core/sync/library-remote'
-import { listRemoteRecords, planRestoreGames, restoreAssets } from '@core/sync/restore'
+import { inspectRestoreRecords, listRemoteRecords, restoreAssets } from '@core/sync/restore'
 import { DavClient, splitDavUrl } from '@core/sync/webdav'
 import { disposeAppContext, initAppContext } from './app-context'
 import { resolveProtectedRoots } from './paths'
@@ -126,7 +126,7 @@ export async function runVerifyRestore(baseUrl: string, argv: readonly string[])
 
     // 1) 读远端清单
     const catalog = await listRemoteRecords(client, libraryId)
-    const plan = planRestoreGames(db, catalog.records, libraryRoot)
+    const { games: plan } = await inspectRestoreRecords(db, catalog.records)
     report['catalog'] = {
       records: catalog.records.length,
       scanned: catalog.scannedRecords,
