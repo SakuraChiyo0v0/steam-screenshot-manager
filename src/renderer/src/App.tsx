@@ -58,6 +58,7 @@ import {
   isAssetUnavailable,
   mergeAssetPages,
   resolveLibraryViewState,
+  selectGalleryAssets,
   withFailedImage,
   withRetryToken,
   withoutFailedImage
@@ -73,6 +74,7 @@ import {
   type ViewerItem
 } from './view-model'
 import { Viewer } from './Viewer'
+import { GalleryCompare } from './GalleryCompare'
 import { Modal } from './Modal'
 import { RemoteBrowser } from './RemoteBrowser'
 import { SetupChecklist, type SetupStep } from './SetupChecklist'
@@ -82,6 +84,7 @@ import { SyncCenter } from './SyncCenter'
 import { SettingsCard, SettingsExpander, SettingsFooter, SettingsGroup, SettingsRow, Switch } from './SettingsUI'
 import { SteamClips } from './SteamClips'
 import { Home } from './Home'
+import './game-detail.css'
 
 type Page = 'home' | 'library' | 'all' | 'clips' | 'sync' | 'settings'
 type Theme = 'dark' | 'light' | 'system'
@@ -94,6 +97,14 @@ const nav = [
   { id: 'clips', title: 'Steam 录像', icon: FilmStripIcon },
   { id: 'sync', title: '同步中心', icon: CloudArrowUpIcon }
 ] as const
+
+const GAME_MEDIA_OPTIONS = [
+  { kind: 'screenshot', label: '截图' },
+  { kind: 'clip', label: '已保存剪辑' },
+  { kind: 'background', label: '后台录像' }
+] as const
+
+type GameMediaKind = (typeof GAME_MEDIA_OPTIONS)[number]['kind']
 
 const PAGE_SIZE = 200
 const IMAGE_FOLDER_ACCOUNT_KEY = 'image-folders'
@@ -149,10 +160,14 @@ export function App() {
   const [page, setPage] = useState<Page>('home')
   const [selectedGame, setSelectedGame] = useState<ManagedGameDto | null>(null)
   const gameId = selectedGame?.gameKey ?? null
+  const [gameMedia, setGameMedia] = useState<GameMediaKind>('screenshot')
   const [recordingKind, setRecordingKind] = useState<SteamMediaKind>('clip')
   const [launchingAppId, setLaunchingAppId] = useState<string | null>(null)
   const [search, setSearch] = useState('')
   const [accountFilter, setAccountFilter] = useState<string | null>(null)
+  const gameAppId = selectedGame?.kind === 'steam' ? selectedGame.appId : null
+  const gameAccountId = accountFilter?.startsWith('steam-') ? accountFilter.slice('steam-'.length) : undefined
+  const gameVideoKind = gameAppId && gameMedia !== 'screenshot' ? gameMedia : null
   const [installedFilter, setInstalledFilter] = useState<InstalledFilter>('all')
   // 游戏库与相册各自保留上一次排序。
   const readStored = (key: string, fallback: string): string => {
@@ -201,6 +216,8 @@ export function App() {
   const [dateTo, setDateTo] = useState('')
   const [selecting, setSelecting] = useState(false)
   const [selection, setSelection] = useState<ReadonlySet<string>>(new Set())
+  const selectionAnchor = useRef<string | null>(null)
+  const [comparedShots, setComparedShots] = useState<readonly [ViewerItem, ViewerItem] | null>(null)
   const [exportingSelection, setExportingSelection] = useState(false)
   const [nextCursor, setNextCursor] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
@@ -637,13 +654,16 @@ export function App() {
   }, [galleryQuery, nextCursor, loading])
 
   useEffect(() => {
+    selectionAnchor.current = null
     setSelection(new Set())
     setSelecting(false)
-  }, [page, gameId, search, installedParam, accountFilter, dateFrom, dateTo])
+    setComparedShots(null)
+  }, [page, gameVideoKind, galleryQuery])
 
   const navigate = (next: Page) => {
     setPage(next)
     setSelectedGame(null)
+    setGameMedia('screenshot')
     setSearch('')
     setDateFrom('')
     setDateTo('')
@@ -667,6 +687,7 @@ export function App() {
       setInstalledFilter('all')
     }
     setSelectedGame(game)
+    setGameMedia('screenshot')
     setSearch('')
     setAssets([])
     setNextCursor(null)
@@ -731,6 +752,7 @@ export function App() {
   )
 
   const viewerItems = useMemo(() => assets.map(toViewerItem), [assets])
+  const comparison = selection.size === 2 ? viewerItems.filter(shot => shot.available && selection.has(shot.id)) : []
   const refreshViewerAsset = useCallback((assetId: string) => {
     void call((api) => api.getAsset({ assetId })).then((asset) => {
       setAssets((current) => current.map((item) => item.assetId === assetId ? asset : item))
@@ -1228,7 +1250,31 @@ export function App() {
 
         {inGameLibrary && !games.length && <SetupChecklist steps={setupSteps} />}
 
-        {(page === 'library' || page === 'all') && (
+        {gameAppId && (
+          <div className="tabs game-detail-media-tabs" role="group" aria-label="游戏媒体">
+            {GAME_MEDIA_OPTIONS.map(({ kind, label }) => (
+              <button
+                key={kind}
+                type="button"
+                className={gameMedia === kind ? 'active' : ''}
+                aria-pressed={gameMedia === kind}
+                onClick={() => setGameMedia(kind)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {gameAppId && gameVideoKind && (
+          <SteamClips
+            key={gameVideoKind}
+            initialKind={gameVideoKind}
+            scope={gameAccountId === undefined ? { gameId: gameAppId } : { gameId: gameAppId, accountId: gameAccountId }}
+          />
+        )}
+
+        {(page === 'library' || page === 'all') && !gameVideoKind && (
           <>
             <div className="library-toolbar">
               <div className="tabs" aria-label="筛选">
@@ -1306,16 +1352,26 @@ export function App() {
                 </div>
                 <div className="actions">
                   {selecting && <>
+                    <span className="gallery-selection-tip">按住 Shift 连选</span>
                     <button disabled={loading || assets.length === 0 || loadedGalleryQuery.current !== galleryQuery}
-                      onClick={() => setSelection(new Set(assets.filter((asset) => asset.available).map((asset) => asset.assetId)))}>
+                      onClick={() => {
+                        selectionAnchor.current = null
+                        setSelection(new Set(assets.filter(asset => asset.available).map(asset => asset.assetId)))
+                      }}>
                       选中已加载
                     </button>
+                    <button disabled={comparison.length !== 2 || loadedGalleryQuery.current !== galleryQuery}
+                      onClick={() => {
+                        const [first, second] = comparison
+                        if (first && second) setComparedShots([first, second])
+                      }}>对比两张</button>
                     <button className="primary" disabled={selection.size === 0 || exportingSelection || loadedGalleryQuery.current !== galleryQuery}
                       onClick={() => void exportSelection()}>
                       {exportingSelection ? '导出中…' : `导出 ${selection.size} 张`}
                     </button>
                   </>}
                   <button aria-pressed={selecting} onClick={() => {
+                    selectionAnchor.current = null
                     setSelecting(!selecting)
                     setSelection(new Set())
                   }}>{selecting ? '取消多选' : '多选'}</button>
@@ -1439,14 +1495,11 @@ export function App() {
                           className="card-main"
                           disabled={selecting && (!shot.available || loadedGalleryQuery.current !== galleryQuery)}
                           aria-pressed={selecting ? selection.has(shot.id) : undefined}
-                          onClick={() => {
+                          onClick={event => {
                             if (!selecting) { setViewer(shot.id); return }
-                            setSelection((current) => {
-                              const next = new Set(current)
-                              if (next.has(shot.id)) next.delete(shot.id)
-                              else next.add(shot.id)
-                              return next
-                            })
+                            const anchor = event.shiftKey ? selectionAnchor.current : null
+                            if (!anchor || !assets.some(asset => asset.assetId === anchor)) selectionAnchor.current = shot.id
+                            setSelection(current => selectGalleryAssets(assets, current, shot.id, anchor))
                           }}
                         >
                           <div className="card-image">
@@ -2036,6 +2089,8 @@ export function App() {
           }}
         />
       )}
+
+      {comparedShots && <GalleryCompare shots={comparedShots} onClose={() => setComparedShots(null)} />}
 
       {viewer !== null && viewerItems.some((item) => item.id === viewer) && (
         <Viewer

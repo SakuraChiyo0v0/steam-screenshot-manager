@@ -5,7 +5,7 @@ import { streamStart, streamSteamVideo, type SteamPlaybackProblem } from './stea
 export interface ClipPlaybackControls {
   previewRange: (range: SteamMediaRange) => boolean
   stopPreview: () => void
-  seekTo: (seconds: number) => void
+  seekTo: (seconds: number, pause?: boolean) => void
   position: () => number | null
 }
 
@@ -56,10 +56,11 @@ export function ClipPlayback({
     if (end < duration - 0.005 && relativeTime(element.currentTime) > end) seek(element, end)
   }
 
-  const seekTo = (time: number) => {
+  const seekTo = (time: number, pause = false) => {
     const element = video.current
     if (!element || element.readyState === 0) return
     clearPreview(element, true)
+    if (pause) element.pause()
     setPosition(time)
     onPosition?.(time)
     if (Math.abs(relativeTime(element.currentTime) - time) >= 0.0005) seek(element, time)

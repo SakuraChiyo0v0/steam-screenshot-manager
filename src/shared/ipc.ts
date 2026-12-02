@@ -7,7 +7,7 @@
 
 import type { Err, Ok } from './errors'
 import type { ManagedGameCatalogDto } from './managed-games'
-import type { SteamClipCatalog, SteamClipPlayback, SteamMediaRange } from './steam-clip'
+import type { SteamClipCatalog, SteamClipExportState, SteamClipExportTarget, SteamClipPlayback, SteamMediaRange } from './steam-clip'
 import type { SteamScreenshotPreview, SteamScreenshotResult, SteamScreenshotState, SteamScreenshotTarget } from './steam-screenshot'
 import type {
   AccountSummaryDto,
@@ -60,6 +60,8 @@ export const IPC_CHANNELS = {
   steamClipPrepare: 'steamclips:prepare',
   steamClipCancel: 'steamclips:cancel',
   steamClipExport: 'steamclips:export',
+  steamClipExportState: 'steamclips:exportState',
+  steamClipExportCancel: 'steamclips:cancelExport',
   steamScreenshotTargets: 'steamscreenshots:targets',
   steamScreenshotPreview: 'steamscreenshots:preview',
   steamScreenshotRun: 'steamscreenshots:run',
@@ -159,7 +161,7 @@ export const IPC_EVENTS = {
 /** 暴露给渲染层的方法名白名单（invoke 型）。 */
 export const EXPOSED_METHODS = [
   'listSteamClips', 'pickSteamClipsFolder', 'clearSteamClipsFolder',
-  'prepareSteamClip', 'cancelSteamClip', 'exportSteamClip',
+  'prepareSteamClip', 'cancelSteamClip', 'exportSteamClip', 'getSteamClipExportState', 'cancelSteamClipExport',
   'getSteamScreenshotTargets', 'previewSteamScreenshots', 'restoreSteamScreenshots',
   'getSteamScreenshotState', 'cancelSteamScreenshots', 'undoSteamScreenshots',
   'getAppInfo',
@@ -251,6 +253,8 @@ export const METHOD_TO_CHANNEL: Readonly<Record<ExposedMethod, IpcChannel>> = {
   prepareSteamClip: IPC_CHANNELS.steamClipPrepare,
   cancelSteamClip: IPC_CHANNELS.steamClipCancel,
   exportSteamClip: IPC_CHANNELS.steamClipExport,
+  getSteamClipExportState: IPC_CHANNELS.steamClipExportState,
+  cancelSteamClipExport: IPC_CHANNELS.steamClipExportCancel,
   getSteamScreenshotTargets: IPC_CHANNELS.steamScreenshotTargets,
   previewSteamScreenshots: IPC_CHANNELS.steamScreenshotPreview,
   restoreSteamScreenshots: IPC_CHANNELS.steamScreenshotRun,
@@ -417,7 +421,9 @@ export interface RendererApi {
   clearSteamClipsFolder(): Promise<IpcResult<SteamClipCatalog>>
   prepareSteamClip(input: { id: string; compatible?: boolean }): Promise<IpcResult<SteamClipPlayback>>
   cancelSteamClip(): Promise<IpcResult<null>>
-  exportSteamClip(input: { id: string; revision: string; range?: SteamMediaRange }): Promise<IpcResult<{ fileName: string } | null>>
+  exportSteamClip(input: SteamClipExportTarget & { range?: SteamMediaRange }): Promise<IpcResult<{ fileName: string } | null>>
+  getSteamClipExportState(input: SteamClipExportTarget): Promise<IpcResult<SteamClipExportState | null>>
+  cancelSteamClipExport(input: SteamClipExportTarget): Promise<IpcResult<boolean>>
   getSteamScreenshotTargets(): Promise<IpcResult<SteamScreenshotTarget[]>>
   previewSteamScreenshots(input: { targetId: string; accountId: string; gameKeys: string[] }): Promise<IpcResult<SteamScreenshotPreview>>
   restoreSteamScreenshots(input: { planId: string }): Promise<IpcResult<SteamScreenshotResult>>

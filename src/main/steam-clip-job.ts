@@ -13,7 +13,7 @@ import { parseGameDirectory, gameKeyFor, hashFile } from '@core/steam/scanner'
 import { clipCoverPath, clipFragmentPath, clipFragmentStream, readClipSession, scanClipFolders, selectClipTracks, steamClipsDirectory, type ClipFolder, type ClipSession, type SteamClip } from '@core/steam/clips'
 import { createClipMp4, createCompatibleClipFragment, discardClipMp4 } from '@core/steam/clip-video'
 import { AppError } from '@shared/errors'
-import { mediaRange, STEAM_CLIP_ID, STEAM_COMPATIBLE_WINDOW_SECONDS, steamClipUrl, type SteamClipCatalog, type SteamClipPlayback, type SteamMediaKind, type SteamMediaRange } from '@shared/steam-clip'
+import { mediaRange, STEAM_CLIP_ID, STEAM_COMPATIBLE_WINDOW_SECONDS, steamClipUrl, type SteamClipCatalog, type SteamClipExportState, type SteamClipExportTarget, type SteamClipPlayback, type SteamMediaKind, type SteamMediaRange } from '@shared/steam-clip'
 import { getAppContext } from './app-context'
 import { appMediaTools } from './media-tools'
 import { resolveProtectedRoots } from './paths'
@@ -46,8 +46,14 @@ interface CompatibleClip {
   current?: AbortController
 }
 
+interface ActiveClipExport extends SteamClipExportTarget {
+  readonly controller: AbortController
+  stage: SteamClipExportState['stage']
+  progress: number | null
+}
+
 let preview: PreparedClip | null = null
-let exporting = false
+let exporting: ActiveClipExport | null = null
 let cacheInitialized = false
 
 function roots() {
@@ -238,7 +244,7 @@ export async function prepareSteamClip(payload: unknown): Promise<SteamClipPlayb
         }
       }
     }
-    const file = await createClipMp4(clip, root, controller.signal, tools, undefined, true)
+    const file = await createClipMp4(clip, root, controller.signal, tools, { compatiblePreview: true })
     if (controller.signal.aborted) {
       await discardClipMp4(file.folder)
       throw new AppError('CLIP_CANCELLED')
@@ -258,6 +264,31 @@ export function cancelSteamClip(): null {
   return null
 }
 
+function matchingClipExport(payload: unknown): ActiveClipExport | null {
+  const target = payload as Partial<SteamClipExportTarget> | null
+  if (typeof target?.id !== 'string' || !STEAM_CLIP_ID.test(target.id) ||
+      typeof target.revision !== 'string' || !target.revision) {
+    throw new AppError('IPC_INVALID_INPUT')
+  }
+  return exporting?.id === target.id && exporting.revision === target.revision ? exporting : null
+}
+
+function canCancelExport(job: ActiveClipExport): boolean {
+  return !job.controller.signal.aborted && (job.stage === 'converting' || job.stage === 'verifying')
+}
+
+export function getSteamClipExportState(payload: unknown): SteamClipExportState | null {
+  const job = matchingClipExport(payload)
+  return job ? { stage: job.stage, progress: job.progress, cancellable: canCancelExport(job) } : null
+}
+
+export function cancelSteamClipExport(payload: unknown): boolean {
+  const job = matchingClipExport(payload)
+  if (!job || !canCancelExport(job)) return false
+  job.controller.abort()
+  return true
+}
+
 export async function exportSteamClip(payload: unknown): Promise<{ fileName: string } | null> {
   const clip = knownClip(payload)
   if (active || exporting) throw new AppError('JOB_RUNNING')
@@ -266,9 +297,10 @@ export async function exportSteamClip(payload: unknown): Promise<{ fileName: str
   if (!current || current.id !== clip.id || current.revision !== revision) throw new AppError('CLIP_UNAVAILABLE')
   const range = readRange(payload, clip)
 
-  exporting = true
   const controller = new AbortController()
-  active = controller
+  const { signal } = controller
+  const job: ActiveClipExport = { id: clip.id, revision, stage: 'choosing', progress: null, controller }
+  exporting = job
   let output: { folder: string; file: string } | undefined
   try {
     const suffix = range ? `_${range.startSeconds}s-${range.endSeconds}s` : ''
@@ -276,9 +308,11 @@ export async function exportSteamClip(payload: unknown): Promise<{ fileName: str
       title: '导出 Steam 视频', defaultPath: join(app.getPath('videos'), `${clip.name}${suffix}.mp4`),
       filters: [{ name: 'MP4 视频', extensions: ['mp4'] }]
     })
-    if (saved.canceled || !saved.filePath) return null
+    if (saved.canceled || !saved.filePath || signal.aborted) return null
+
     const name = basename(saved.filePath)
     const fileName = extname(name).toLowerCase() === '.mp4' ? name : `${name}.mp4`
+    job.stage = 'converting'
     const directory = await realpath(dirname(saved.filePath))
     const protectedRoots = [
       ...roots().filter(root => root.exists).map(root => root.rootPath),
@@ -287,45 +321,58 @@ export async function exportSteamClip(payload: unknown): Promise<{ fileName: str
     if (customRoot) protectedRoots.push(customProtectionRoot(customRoot))
     for (const root of protectedRoots) {
       const actual = await realpath(root).catch(() => null)
+      signal.throwIfAborted()
       if (isInsideRoot(root, directory) || (actual && isInsideRoot(actual, directory))) {
         throw new AppError('LIB_PATH_INVALID')
       }
     }
+
     const destination = join(directory, fileName)
-    try {
-      if (await lstat(destination).catch(error => {
-        if (error.code !== 'ENOENT') throw error
-        return null
-      })) throw new AppError('CLIP_EXPORT_EXISTS')
-      const root = join(app.getPath('userData'), 'steam-clip-previews')
-      await prepareCache(root)
-      output = await createClipMp4(clip, root, controller.signal, appMediaTools(), range)
-      const expected = await hashFile(output.file)
-      controller.signal.throwIfAborted()
-      await copyFile(output.file, destination, constants.COPYFILE_EXCL)
-      const exported = await lstat(destination)
-      try {
-        if (await hashFile(destination) !== expected) throw new AppError('LIB_HASH_MISMATCH')
-      } catch (error) {
-        const latest = await lstat(destination).catch(() => null)
-        if (latest && latest.ino === exported.ino && latest.dev === exported.dev) {
-          await unlink(destination).catch(() => undefined)
+    if (await lstat(destination).catch(error => {
+      if (error.code !== 'ENOENT') throw error
+      return null
+    })) throw new AppError('CLIP_EXPORT_EXISTS')
+    signal.throwIfAborted()
+    const root = join(app.getPath('userData'), 'steam-clip-previews')
+    await prepareCache(root)
+    signal.throwIfAborted()
+    output = await createClipMp4(clip, root, signal, appMediaTools(), {
+      range,
+      exportProgress: {
+        onProgress: progress => { job.progress = progress },
+        onVerifying: () => {
+          job.stage = 'verifying'
+          job.progress = null
         }
-        throw error
       }
+    })
+    const expected = await hashFile(output.file, signal)
+    signal.throwIfAborted()
+
+    // 从取消检查到进入保存之间没有 await。进入此阶段后，完整性校验必须执行到底。
+    job.stage = 'saving'
+    await copyFile(output.file, destination, constants.COPYFILE_EXCL)
+    const exported = await lstat(destination)
+    try {
+      if (await hashFile(destination) !== expected) throw new AppError('LIB_HASH_MISMATCH')
     } catch (error) {
-      if (controller.signal.aborted) throw new AppError('CLIP_CANCELLED')
-      if (error instanceof AppError) throw error
-      const code = (error as NodeJS.ErrnoException | null)?.code
-      if (code === 'EEXIST') throw new AppError('CLIP_EXPORT_EXISTS')
-      if (code === 'ENOSPC') throw new AppError('LIB_DISK_FULL')
-      throw new AppError('CLIP_EXPORT_FAILED')
+      const latest = await lstat(destination).catch(() => null)
+      if (latest && latest.ino === exported.ino && latest.dev === exported.dev) {
+        await unlink(destination).catch(() => undefined)
+      }
+      throw error
     }
     return { fileName }
+  } catch (error) {
+    if (signal.aborted) return null
+    if (error instanceof AppError) throw error
+    const code = (error as NodeJS.ErrnoException | null)?.code
+    if (code === 'EEXIST') throw new AppError('CLIP_EXPORT_EXISTS')
+    if (code === 'ENOSPC') throw new AppError('LIB_DISK_FULL')
+    throw new AppError('CLIP_EXPORT_FAILED')
   } finally {
     if (output) await discardClipMp4(output.folder)
-    active = null
-    exporting = false
+    exporting = null
   }
 }
 
@@ -383,6 +430,7 @@ export async function resolveClipFragment(
 
 export function disposeSteamClips(): void {
   cancelSteamClip()
+  if (exporting && exporting.stage !== 'saving') exporting.controller.abort()
   const folder = preview?.file?.folder
   preview?.compatible?.signal.abort()
   preview = null

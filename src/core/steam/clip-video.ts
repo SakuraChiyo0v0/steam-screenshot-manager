@@ -4,19 +4,29 @@ import { mkdir, mkdtemp, readFile, rmdir, stat, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
-import { promisify } from 'node:util'
 import { missingMediaTools, verifyMediaTools, type MediaTools } from '@core/media/ffmpeg-tools'
 import { AppError } from '@shared/errors'
 import type { SteamMediaRange } from '@shared/steam-clip'
 import { clipFragmentPath, readClipSession, selectClipTracks, selectClipWindow, type ClipSession, type SteamClip } from './clips'
 
 const TEMP_FILES = ['video.fmp4', 'audio.fmp4', 'preview.mp4'] as const
-const runFile = promisify(execFile)
 type ClipMp4Format = 'export' | 'preview' | 'fragment'
-interface ClipFragmentOptions {
+interface ClipConvertOptions {
   verify?: boolean
   d3d11va?: boolean
+  exportProgress?: ClipExportProgress
 }
+interface ClipExportProgress {
+  onProgress: (progress: number) => void
+  onVerifying: () => void
+}
+
+interface ClipMp4Options {
+  range?: SteamMediaRange
+  compatiblePreview?: boolean
+  exportProgress?: ClipExportProgress
+}
+
 interface ClipInput {
   url: string
   protocols: 'file' | 'file,concat'
@@ -35,6 +45,38 @@ async function* readTrack(
   }
 }
 
+/** FFmpeg 将 out_time_us（旧版 out_time_ms）均写为微秒。 */
+export function readFfmpegProgress(duration: number, onProgress: (progress: number) => void): (chunk: string) => void {
+  let partial = ''
+  let skipLine = false
+  let lastProgress = -1
+  return (chunk) => {
+    let start = 0
+    while (start < chunk.length) {
+      const newline = chunk.indexOf('\n', start)
+      const end = newline < 0 ? chunk.length : newline
+      // 只需短的时间字段。忽略异常长的一整行，不累积其内容。
+      if (!skipLine && partial.length + end - start <= 128) {
+        partial += chunk.slice(start, end)
+      } else {
+        skipLine = true
+      }
+      if (newline < 0) break
+      const outputTime = skipLine ? undefined : /^out_time_(?:us|ms)=(-?\d{1,15})\r?$/.exec(partial)?.[1]
+      if (outputTime !== undefined) {
+        const progress = Math.min(1, Math.max(0, Number(outputTime) / (duration * 1_000_000)))
+        if (progress > lastProgress) {
+          lastProgress = progress
+          onProgress(progress)
+        }
+      }
+      partial = ''
+      skipLine = false
+      start = end + 1
+    }
+  }
+}
+
 async function convert(
   tools: MediaTools,
   folder: string,
@@ -43,7 +85,8 @@ async function convert(
   duration: number,
   signal: AbortSignal,
   format: ClipMp4Format,
-  d3d11va = false
+  d3d11va = false,
+  onProgress?: ClipExportProgress['onProgress']
 ): Promise<void> {
   const compatiblePreview = format !== 'export'
   const hasAudio = inputs.length > 1
@@ -56,6 +99,7 @@ async function convert(
     : 'scale=trunc(iw/2)*2:trunc(ih/2)*2'
   const args = [
     '-hide_banner', '-loglevel', 'error', '-nostdin', '-n', '-xerror',
+    ...(onProgress ? ['-nostats', '-progress', 'pipe:1'] : []),
     ...(d3d11va ? ['-filter_threads', '2'] : []),
     ...inputArgs,
     '-map', '0:v:0', ...(hasAudio ? ['-map', '1:a:0', '-c:a', 'aac', '-shortest'] : []),
@@ -69,9 +113,18 @@ async function convert(
     join(folder, 'preview.mp4')
   ]
   return new Promise((resolve, reject) => {
-    const child = spawn(tools.ffmpeg, args, { windowsHide: true, stdio: 'ignore', signal })
+    const child = spawn(tools.ffmpeg, args, {
+      windowsHide: true,
+      stdio: ['ignore', onProgress ? 'pipe' : 'ignore', 'ignore'],
+      signal,
+      killSignal: onProgress ? 'SIGKILL' : 'SIGTERM'
+    })
     let failure: NodeJS.ErrnoException | null = null
     child.on('error', error => { failure = error })
+    if (onProgress && child.stdout) {
+      child.stdout.setEncoding('utf8').on('data', readFfmpegProgress(duration, onProgress))
+      child.stdout.on('error', error => { failure = error })
+    }
     child.on('close', code => {
       if (signal.aborted) reject(new AppError('CLIP_CANCELLED'))
       else if (failure?.code === 'ENOENT') reject(missingMediaTools(tools.source))
@@ -81,11 +134,26 @@ async function convert(
   })
 }
 
+function runProbe(
+  ffprobe: string, args: string[], signal: AbortSignal, maxBuffer: number
+): Promise<string> {
+  return new Promise((resolve, reject) => {
+    let stdout = ''
+    let failure: Error | null = null
+    const child = execFile(ffprobe, args, { signal, windowsHide: true, timeout: 15000, maxBuffer }, (error, output) => {
+      failure = error
+      stdout = output
+    })
+    // 中止回调可能早于进程关闭。等待退出后再处理临时输入和输出文件。
+    child.once('close', () => failure ? reject(failure) : resolve(stdout))
+  })
+}
+
 async function verifyInputStart(ffprobe: string, input: ClipInput, start: number, signal: AbortSignal): Promise<void> {
-  const { stdout } = await runFile(ffprobe, [
+  const stdout = await runProbe(ffprobe, [
     '-v', 'error', '-protocol_whitelist', input.protocols, '-f', 'mov',
     '-show_entries', 'stream=start_time', '-of', 'csv=p=0', input.url
-  ], { signal, windowsHide: true, timeout: 15000, maxBuffer: 32 * 1024 })
+  ], signal, 32 * 1024)
   const first = stdout.trim()
   const timestamp = Number(first)
   if (!first || !Number.isFinite(timestamp) || timestamp > start + 0.12) {
@@ -96,10 +164,10 @@ async function verifyInputStart(ffprobe: string, input: ClipInput, start: number
 async function verifyClipVideo(
   ffprobe: string, file: string, duration: number, hasAudio: boolean, signal: AbortSignal, fragment = false
 ): Promise<void> {
-  const { stdout } = await runFile(ffprobe, [
+  const stdout = await runProbe(ffprobe, [
     '-v', 'error', '-protocol_whitelist', 'file', '-f', 'mov',
     '-show_entries', 'stream=codec_type,codec_name,duration', '-of', 'json', file
-  ], { signal, windowsHide: true, timeout: 15000, maxBuffer: 64 * 1024 })
+  ], signal, 64 * 1024)
   const data = JSON.parse(stdout) as {
     streams?: { codec_type: string; codec_name: string; duration?: string }[]
   }
@@ -127,12 +195,14 @@ export async function createClipMp4(
   cacheRoot: string,
   signal: AbortSignal,
   tools: MediaTools,
-  range?: SteamMediaRange,
-  compatiblePreview = false
+  options: ClipMp4Options = {}
 ): Promise<{ folder: string; file: string }> {
   const session = await readClipSession(clip).catch(() => { throw new AppError('CLIP_UNAVAILABLE') })
   await verifyMediaTools(tools, signal)
-  return createMp4(session, selectClipTracks(session, range, clip.folder.kind), cacheRoot, signal, tools, compatiblePreview ? 'preview' : 'export')
+  const selection = selectClipTracks(session, options.range, clip.folder.kind)
+  return createMp4(session, selection, cacheRoot, signal, tools, options.compatiblePreview ? 'preview' : 'export', {
+    exportProgress: options.exportProgress
+  })
 }
 
 export async function createCompatibleClipFragment(
@@ -147,7 +217,7 @@ export async function createCompatibleClipFragment(
   const selection = selectClipWindow(session, start, end)
   const onBoundary = session.segmentSeconds === 3 && start >= 3 && start % 3 === 0 && end - start <= 3
   const preferred = onBoundary ? selectClipWindow(session, start, end, false) : selection
-  const attempt = (chosen: typeof selection, options?: ClipFragmentOptions) =>
+  const attempt = (chosen: typeof selection, options?: ClipConvertOptions) =>
     createMp4(session, chosen, cacheRoot, signal, tools, 'fragment', options)
   const retryable = (error: unknown): boolean =>
     error instanceof AppError && ['CLIP_UNAVAILABLE', 'CLIP_CONVERSION_FAILED'].includes(error.code)
@@ -195,7 +265,7 @@ async function createMp4(
   signal: AbortSignal,
   tools: MediaTools,
   format: ClipMp4Format,
-  fragment?: ClipFragmentOptions
+  options?: ClipConvertOptions
 ): Promise<{ folder: string; file: string }> {
   signal.throwIfAborted()
   await mkdir(cacheRoot, { recursive: true })
@@ -217,11 +287,14 @@ async function createMp4(
       }
     }
     const inputs = directInputs ?? tempInputs
-    await Promise.all(inputs.map(input => verifyInputStart(tools.ffprobe, input, start, signal)))
-    await convert(tools, folder, inputs, start, duration, signal, format, fragment?.d3d11va)
+    const checks = await Promise.allSettled(inputs.map(input => verifyInputStart(tools.ffprobe, input, start, signal)))
+    const failed = checks.find(check => check.status === 'rejected')
+    if (failed) throw failed.reason
+    await convert(tools, folder, inputs, start, duration, signal, format, options?.d3d11va, options?.exportProgress?.onProgress)
+    options?.exportProgress?.onVerifying()
     const file = join(folder, 'preview.mp4')
     if ((await stat(file)).size === 0) throw new AppError('CLIP_CONVERSION_FAILED')
-    if (format !== 'fragment' || fragment?.verify) {
+    if (format !== 'fragment' || options?.verify) {
       await verifyClipVideo(tools.ffprobe, file, duration, inputs.length > 1, signal, format === 'fragment')
     }
     for (const input of tempInputs) await unlink(input.url)

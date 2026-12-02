@@ -14,16 +14,16 @@ function TimelineSlider({ label, value, view, kind, enabled = true, onChange }: 
   view: TimelineWindow
   kind: 'start' | 'end' | 'playhead'
   enabled?: boolean
-  onChange: (ms: number) => void
+  onChange: (ms: number, committed: boolean) => void
 }) {
   const activePointer = useRef<number | null>(null)
   const end = view.start + view.span
-  const moveToPointer = (event: PointerEvent<HTMLInputElement>) => {
+  const moveToPointer = (event: PointerEvent<HTMLInputElement>, committed: boolean) => {
     const track = event.currentTarget.getBoundingClientRect()
     const width = track.width - 2 * THUMB_RADIUS
     if (width <= 0) return
     const proportion = (event.clientX - track.left - THUMB_RADIUS) / width
-    onChange(view.start + Math.round(Math.max(0, Math.min(1, proportion)) * view.span))
+    onChange(view.start + Math.round(Math.max(0, Math.min(1, proportion)) * view.span), committed)
   }
 
   return (
@@ -31,24 +31,26 @@ function TimelineSlider({ label, value, view, kind, enabled = true, onChange }: 
       max={end} step={1} value={Math.max(view.start, Math.min(value, end))}
       data-outside={value < view.start || value > end} disabled={!enabled}
       aria-label={label} aria-valuetext={formatMediaTime(value / 1000, true)}
-      onChange={event => onChange(Number(event.currentTarget.value))}
+      onChange={event => onChange(Number(event.currentTarget.value), activePointer.current === null)}
       onPointerDown={event => {
         if (event.button !== 0 || !event.isPrimary || event.currentTarget.matches(':disabled')) return
         event.preventDefault()
         event.currentTarget.focus({ preventScroll: true })
         activePointer.current = event.pointerId
         event.currentTarget.setPointerCapture(event.pointerId)
-        moveToPointer(event)
+        moveToPointer(event, false)
       }}
       onPointerMove={event => {
-        if (activePointer.current === event.pointerId && (event.buttons & 1)) moveToPointer(event)
+        if (activePointer.current === event.pointerId && (event.buttons & 1)) moveToPointer(event, false)
       }}
       onPointerUp={event => {
         if (activePointer.current !== event.pointerId) return
-        moveToPointer(event)
         activePointer.current = null
+        moveToPointer(event, true)
       }}
-      onPointerCancel={() => { activePointer.current = null }} />
+      onLostPointerCapture={event => {
+        if (activePointer.current === event.pointerId) activePointer.current = null
+      }} />
   )
 }
 
@@ -64,7 +66,7 @@ export function ClipTrimEditor({
   canMark: boolean
   onChange: (edge: 'start' | 'end', value: string) => void
   onMark: (edge: 'start' | 'end') => void
-  onSeek: (seconds: number) => void
+  onSeek: (seconds: number, pause?: boolean) => void
 }) {
   const [view, setView] = useState<TimelineWindow>({ start: 0, span: durationMs })
   const timeline = useRef<HTMLDivElement>(null)
@@ -77,6 +79,14 @@ export function ClipTrimEditor({
   const playheadVisible = playheadMs >= view.start && playheadMs <= viewEnd
   const ticks = timelineTicks(view)
   const percent = (ms: number) => 100 * Math.max(0, Math.min(1, (ms - view.start) / view.span))
+  const moveEdge = (edge: 'start' | 'end', value: number, committed: boolean) => {
+    const boundary = edge === 'start'
+      ? Math.min(value, Math.max(0, Math.min(durationMs, endMs) - MIN_TRIM_MILLISECONDS))
+      : Math.max(value, Math.min(durationMs, startMs + MIN_TRIM_MILLISECONDS))
+    const seconds = boundary / 1000
+    onChange(edge, formatMediaTime(seconds, true))
+    if (committed) onSeek(seconds, true)
+  }
   const changeZoom = (scale: number) => {
     setView(current => {
       const center = current.start + current.span / 2
@@ -153,16 +163,12 @@ export function ClipTrimEditor({
             }} />}
             {canMark && playheadVisible && <span className="clip-timeline-cursor" style={{ left: `${percent(playheadMs)}%` }} />}
           </div>
-          <TimelineSlider label="拖动裁剪起点" kind="start" value={startMs} view={view} onChange={value => {
-            const lastStart = Math.max(0, Math.min(durationMs, endMs) - MIN_TRIM_MILLISECONDS)
-            onChange('start', formatMediaTime(Math.min(lastStart, value) / 1000, true))
-          }} />
+          <TimelineSlider label="拖动裁剪起点" kind="start" value={startMs} view={view}
+            enabled={canMark} onChange={(value, committed) => moveEdge('start', value, committed)} />
           <TimelineSlider label="裁剪时间轴播放位置" kind="playhead" value={playheadMs} view={view}
             enabled={canMark} onChange={value => onSeek(value / 1000)} />
-          <TimelineSlider label="拖动裁剪终点" kind="end" value={endMs} view={view} onChange={value => {
-            const firstEnd = Math.min(durationMs, startMs + MIN_TRIM_MILLISECONDS)
-            onChange('end', formatMediaTime(Math.max(firstEnd, value) / 1000, true))
-          }} />
+          <TimelineSlider label="拖动裁剪终点" kind="end" value={endMs} view={view}
+            enabled={canMark} onChange={(value, committed) => moveEdge('end', value, committed)} />
         </div>
       </div>
       {zoomed && <div className="clip-timeline-navigation">
@@ -177,12 +183,16 @@ export function ClipTrimEditor({
         <div className="clip-trim-field">
           <label>起点时间 <input value={start} onChange={event => onChange('start', event.currentTarget.value)}
             spellCheck={false} /></label>
-          <button onClick={() => onMark('start')} disabled={!canMark}>设为起点</button>
+          <button onClick={() => onMark('start')} disabled={!canMark} aria-keyshortcuts="I">
+            设为起点 <kbd aria-hidden="true">I</kbd>
+          </button>
         </div>
         <div className="clip-trim-field">
           <label>终点时间 <input value={end} onChange={event => onChange('end', event.currentTarget.value)}
             spellCheck={false} /></label>
-          <button onClick={() => onMark('end')} disabled={!canMark}>设为终点</button>
+          <button onClick={() => onMark('end')} disabled={!canMark} aria-keyshortcuts="O">
+            设为终点 <kbd aria-hidden="true">O</kbd>
+          </button>
         </div>
         {range && <p className="clip-trim-duration">
           已选 <strong>{formatMediaTime(range.endSeconds - range.startSeconds, true)}</strong>

@@ -4,6 +4,7 @@
 .clip-tabs { margin: 8px 0 12px; }
 .clip-tabs [aria-pressed='true'] { background: var(--accent-soft); border-color: var(--accent); }
 .clip-toolbar { justify-content: space-between; margin: 10px 0 18px; }
+.clip-detail-toolbar { justify-content: end; }
 .clip-filters label { display: flex; align-items: center; gap: 8px; color: var(--muted); }
 .clip-filters select { width: auto; max-width: min(240px, 55vw); }
 .clip-filters input { width: 112px; }
@@ -30,6 +31,14 @@
 .clip-player-header h2, .clip-player-header p { margin: 0 0 6px; }
 .clip-player video, .clip-player .clip-cover { max-height: 52vh; background: var(--stage); border-radius: 8px; }
 .clip-player .clip-actions { margin-top: 16px; justify-content: end; }
+.clip-export-status {
+  display: grid; gap: 8px; margin-top: 12px; padding: 10px 12px;
+  border: 1px solid var(--border); border-radius: 9px; background: var(--surface);
+}
+.clip-export-header, .clip-export-progress { display: flex; align-items: center; gap: 8px; }
+.clip-export-header { justify-content: space-between; flex-wrap: wrap; }
+.clip-export-progress progress { flex: 1; min-width: 0; accent-color: var(--accent); }
+.clip-export-progress span { font-variant-numeric: tabular-nums; }
 .clip-custom-timeline-video:not(:fullscreen)::-webkit-media-controls-timeline,
 .clip-custom-timeline-video:not(:fullscreen)::-webkit-media-controls-current-time-display,
 .clip-custom-timeline-video:not(:fullscreen)::-webkit-media-controls-time-remaining-display { display: none; }
@@ -142,6 +151,10 @@
 .clip-trim-field, .clip-trim-field label { display: flex; align-items: center; gap: 6px; }
 .clip-trim-field label { color: var(--muted); font-size: 0.85rem; white-space: nowrap; }
 .clip-trim-field input { width: 101px; padding: 5px 7px; font-size: 0.85rem; font-variant-numeric: tabular-nums; }
+.clip-trim-field kbd {
+  min-width: 1.35em; padding: 0 3px; border: 1px solid var(--border);
+  border-radius: 4px; background: var(--raised); font: inherit; color: var(--muted); text-align: center;
+}
 .clip-trim-duration {
   margin-inline-start: auto; padding: 3px 9px; border-radius: 7px;
   color: var(--accent); background: var(--accent-soft); font-size: 0.85rem; font-variant-numeric: tabular-nums;

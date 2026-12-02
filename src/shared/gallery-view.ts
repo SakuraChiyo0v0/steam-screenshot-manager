@@ -34,6 +34,28 @@ export function mergeAssetPages<T extends AssetIdentityLike>(
   return merged
 }
 
+export function selectGalleryAssets(
+  assets: readonly (AssetIdentityLike & { readonly available: boolean })[],
+  selected: ReadonlySet<string>,
+  targetId: string,
+  anchorId: string | null
+): ReadonlySet<string> {
+  const target = assets.findIndex(asset => asset.assetId === targetId && asset.available)
+  if (target < 0) return selected
+
+  const next = new Set(selected)
+  const anchor = anchorId === null ? -1 : assets.findIndex(asset => asset.assetId === anchorId)
+  if (anchor < 0) {
+    if (!next.delete(targetId)) next.add(targetId)
+    return next
+  }
+
+  for (const asset of assets.slice(Math.min(anchor, target), Math.max(anchor, target) + 1)) {
+    if (asset.available) next.add(asset.assetId)
+  }
+  return next
+}
+
 /**
  * 图库主区域的渲染状态。
  *

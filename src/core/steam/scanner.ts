@@ -155,11 +155,14 @@ export function accountKeyFor(accountId: string): string {
 }
 
 /** 流式计算 SHA-256：分块读取，不把整个文件读入内存。 */
-export async function hashFile(absolutePath: string): Promise<string> {
+export async function hashFile(absolutePath: string, signal?: AbortSignal): Promise<string> {
   const hash = createHash('sha256')
-  const stream = createReadStream(absolutePath, { highWaterMark: 1024 * 1024 })
-  for await (const chunk of stream) {
-    hash.update(chunk as Buffer)
+  const stream = createReadStream(absolutePath, { highWaterMark: 1024 * 1024, signal })
+  const closed = signal ? new Promise<void>(resolve => stream.once('close', resolve)) : null
+  try {
+    for await (const chunk of stream) hash.update(chunk as Buffer)
+  } finally {
+    if (closed) await closed
   }
   return hash.digest('hex')
 }

@@ -43,6 +43,18 @@ export type SteamClipPlayback = { revision: string } & (
   | { stream: SteamFragmentStream; videoUrl?: never }
 )
 
+export interface SteamClipExportTarget {
+  readonly id: string
+  readonly revision: string
+}
+
+export interface SteamClipExportState {
+  readonly stage: 'choosing' | 'converting' | 'verifying' | 'saving'
+  /** 已编码的选段比例，转换前或其他阶段为 null。 */
+  readonly progress: number | null
+  readonly cancellable: boolean
+}
+
 export function steamFragmentUrl(id: string, revision: string, track: number, fragment: number): string {
   return `ssm-asset://clip-fragment/${id}/${track}/${fragment}?v=${revision}`
 }

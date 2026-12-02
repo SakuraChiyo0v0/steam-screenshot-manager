@@ -3,6 +3,7 @@ import {
   isAssetUnavailable,
   mergeAssetPages,
   resolveLibraryViewState,
+  selectGalleryAssets,
   withFailedImage,
   withRetryToken,
   withoutFailedImage
@@ -127,5 +128,34 @@ describe('图片可用状态（验收问题 3）', () => {
     expect(withRetryToken('ssm-asset://asset/x', 0)).toBe('ssm-asset://asset/x')
     expect(withRetryToken('ssm-asset://asset/x', 2)).toBe('ssm-asset://asset/x?retry=2')
     expect(withRetryToken('ssm-asset://asset/x?a=1', 1)).toBe('ssm-asset://asset/x?a=1&retry=1')
+  })
+})
+
+describe('图库连选', () => {
+  const assets = [
+    { assetId: 'a', available: true },
+    { assetId: 'b', available: false },
+    { assetId: 'c', available: true },
+    { assetId: 'd', available: true },
+    { assetId: 'e', available: true }
+  ]
+
+  it('按已加载排序正向或反向连选，保留原有选中项并跳过缺图', () => {
+    const existing = new Set(['e'])
+    expect(selectGalleryAssets(assets, existing, 'd', 'a')).toEqual(new Set(['a', 'c', 'd', 'e']))
+    expect(selectGalleryAssets(assets, existing, 'a', 'd')).toEqual(new Set(['a', 'c', 'd', 'e']))
+    expect(existing).toEqual(new Set(['e']))
+  })
+
+  it('单击切换一张图片，旧锚点离开当前列表时恢复单击行为', () => {
+    const existing = new Set(['a'])
+    expect(selectGalleryAssets(assets, existing, 'a', null)).toEqual(new Set())
+    expect(selectGalleryAssets(assets, existing, 'c', 'not-loaded')).toEqual(new Set(['a', 'c']))
+  })
+
+  it('不可用或尚未加载的目标无法选中', () => {
+    const existing = new Set(['a'])
+    expect(selectGalleryAssets(assets, existing, 'b', 'a')).toBe(existing)
+    expect(selectGalleryAssets(assets, existing, 'not-loaded', 'a')).toBe(existing)
   })
 })
