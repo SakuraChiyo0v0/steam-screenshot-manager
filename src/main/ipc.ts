@@ -11,6 +11,7 @@ import { validateImageFolder } from '@core/library/scan-image-folder'
 import { app, BrowserWindow, dialog, ipcMain, net } from 'electron'
 import { AppError, ok, toErr } from '@shared/errors'
 import { IPC_CHANNELS, IPC_EVENTS } from '@shared/ipc'
+import type { ManagedGameCatalogDto } from '@shared/managed-games'
 import { getSteamScreenshotTargets, previewSteamScreenshotRestore, runSteamScreenshotRestore, getSteamScreenshotState, cancelSteamScreenshotRestore, undoSteamScreenshotRestore, assertScreenshotRestoreIdle } from './steam-screenshot-job'
 import { parseSteamScreenshotPreview, parseSteamScreenshotJob } from './payloads'
 import type {
@@ -137,6 +138,7 @@ import {
 import { resolveProtectedRoots } from './paths'
 import { cancelScan, getScanStatus, startScan } from './scan-job'
 import { cancelSteamClip, clearSteamClipsFolder, exportSteamClip, listSteamClips, pickSteamClips, prepareSteamClip } from './steam-clip-job'
+import { launchSteamGame, loadSteamGameLibrary, mergeManagedGames } from './steam-game-library'
 
 function handle(channel: string, handler: (payload: unknown) => unknown): void {
   ipcMain.handle(channel, async (_event, payload: unknown) => {
@@ -235,6 +237,7 @@ function toGalleryAsset(detail: AssetSummary): GalleryAssetDto {
 }
 
 export function registerIpcHandlers(): void {
+  handle(IPC_CHANNELS.steamLaunchGame, launchSteamGame)
   handle(IPC_CHANNELS.steamClipsList, listSteamClips)
   handle(IPC_CHANNELS.steamClipsPickFolder, pickSteamClips)
   handle(IPC_CHANNELS.steamClipsClearFolder, clearSteamClipsFolder)
@@ -587,6 +590,25 @@ export function registerIpcHandlers(): void {
     const { database } = getAppContext()
     const options = parseListGames(payload)
     return listGames(database.db, options).map(toGalleryGame)
+  })
+
+  handle(IPC_CHANNELS.libraryListManagedGames, async (payload): Promise<ManagedGameCatalogDto> => {
+    const { accountKey = null } = parseListGames(payload)
+    const { database } = getAppContext()
+    const steam = await loadSteamGameLibrary()
+    const accounts = new Map(
+      listAccounts(database.db).map((account) => [account.accountKey, account.displayName ?? account.accountKey])
+    )
+    for (const account of steam.accounts) {
+      const key = accountKeyFor(account.accountId)
+      if (!accounts.has(key) || accounts.get(key) === key) accounts.set(key, account.name)
+    }
+    const indexed = listGames(database.db, { accountKey })
+      .map((game) => ({ ...toGalleryGame(game), appId: game.appId }))
+    return {
+      games: mergeManagedGames(indexed, steam.games, accountKey),
+      accounts: Array.from(accounts, ([key, label]) => ({ accountKey: key, label }))
+    }
   })
 
   handle(IPC_CHANNELS.libraryListAccounts, (): AccountSummaryDto[] => {

@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   ImagesIcon,
+  HouseIcon,
+  PlayIcon,
   FilmStripIcon,
   SquaresFourIcon,
   CloudArrowUpIcon,
@@ -33,12 +35,13 @@ import {
   WrenchIcon
 } from '@phosphor-icons/react'
 import type { ListAssetsPayload } from '@shared/ipc'
+import type { ManagedGameCatalogDto, ManagedGameDto } from '@shared/managed-games'
+import type { SteamMediaKind } from '@shared/steam-clip'
 import { parseInlineMarkdown, parseReleaseNotes, type InlineToken } from '@shared/changelog'
 import type {
   AccountSummaryDto,
   DiscoveredRootDto,
   GalleryAssetDto,
-  GalleryGameDto,
   CapabilityItemDto,
   LibraryStatsDto,
   PreviewStatsDto,
@@ -62,10 +65,11 @@ import {
 import { call, getApi } from './api'
 import {
   accountLabel,
+  dateOrder,
   formatBytes,
+  formatGameActivity,
   toGameCard,
   toViewerItem,
-  type GameCard,
   type ViewerItem
 } from './view-model'
 import { Viewer } from './Viewer'
@@ -77,12 +81,14 @@ import { Diagnostics } from './Diagnostics'
 import { SyncCenter } from './SyncCenter'
 import { SettingsCard, SettingsExpander, SettingsFooter, SettingsGroup, SettingsRow, Switch } from './SettingsUI'
 import { SteamClips } from './SteamClips'
+import { Home } from './Home'
 
-type Page = 'library' | 'all' | 'clips' | 'sync' | 'settings'
+type Page = 'home' | 'library' | 'all' | 'clips' | 'sync' | 'settings'
 type Theme = 'dark' | 'light' | 'system'
 type InstalledFilter = 'all' | 'installed' | 'uninstalled'
 
 const nav = [
+  { id: 'home', title: '首页', icon: HouseIcon },
   { id: 'library', title: '游戏库', icon: SquaresFourIcon },
   { id: 'all', title: '全部截图', icon: ImagesIcon },
   { id: 'clips', title: 'Steam 录像', icon: FilmStripIcon },
@@ -90,6 +96,7 @@ const nav = [
 ] as const
 
 const PAGE_SIZE = 200
+const IMAGE_FOLDER_ACCOUNT_KEY = 'image-folders'
 
 function readTheme(): Theme {
   try {
@@ -139,21 +146,24 @@ export function App() {
   const [systemDark, setSystemDark] = useState(
     matchMedia('(prefers-color-scheme: dark)').matches
   )
-  const [page, setPage] = useState<Page>('library')
-  const [gameId, setGameId] = useState<string | null>(null)
+  const [page, setPage] = useState<Page>('home')
+  const [selectedGame, setSelectedGame] = useState<ManagedGameDto | null>(null)
+  const gameId = selectedGame?.gameKey ?? null
+  const [recordingKind, setRecordingKind] = useState<SteamMediaKind>('clip')
+  const [launchingAppId, setLaunchingAppId] = useState<string | null>(null)
   const [search, setSearch] = useState('')
   const [accountFilter, setAccountFilter] = useState<string | null>(null)
   const [installedFilter, setInstalledFilter] = useState<InstalledFilter>('all')
-  // 排序记忆：游戏库（最近拍摄/游戏名称）与相册（最近/最早拍摄）各记各的
-  const readStored = (key: string): string => {
+  // 游戏库与相册各自保留上一次排序。
+  const readStored = (key: string, fallback: string): string => {
     try {
-      return window.localStorage.getItem(key) ?? 'recent'
+      return window.localStorage.getItem(key) ?? fallback
     } catch {
-      return 'recent'
+      return fallback
     }
   }
-  const [sortLibrary, setSortLibrary] = useState(() => readStored('ssm.sort.library'))
-  const [sortAlbum, setSortAlbum] = useState(() => readStored('ssm.sort.album'))
+  const [sortLibrary, setSortLibrary] = useState(() => readStored('ssm.sort.library', 'played'))
+  const [sortAlbum, setSortAlbum] = useState(() => readStored('ssm.sort.album', 'recent'))
   /** 排序弹层：原生 select 的弹层由系统绘制，深色主题下是白底白字，改用 DOM 弹层统一跟随主题。 */
   const [sortMenuOpen, setSortMenuOpen] = useState(false)
   const sortMenuRef = useRef<HTMLDivElement | null>(null)
@@ -182,7 +192,10 @@ export function App() {
 
   const [accounts, setAccounts] = useState<AccountSummaryDto[]>([])
   const [stats, setStats] = useState<LibraryStatsDto | null>(null)
-  const [games, setGames] = useState<GalleryGameDto[]>([])
+  const [games, setGames] = useState<ManagedGameDto[]>([])
+  const [managedAccounts, setManagedAccounts] = useState<ManagedGameCatalogDto['accounts']>([])
+  const [catalogAccountKey, setCatalogAccountKey] = useState<string | null>(null)
+  const [homeFocusRevision, setHomeFocusRevision] = useState(0)
   const [assets, setAssets] = useState<GalleryAssetDto[]>([])
   const [dateFrom, setDateFrom] = useState('')
   const [dateTo, setDateTo] = useState('')
@@ -242,6 +255,10 @@ export function App() {
   const resolvedTheme = theme === 'system' ? (systemDark ? 'dark' : 'light') : theme
   const hasApi = getApi() !== null
   const installedParam = installedFilter === 'all' ? null : installedFilter === 'installed'
+  const galleryInstalled = gameId ? null : installedParam
+  const homeRevision = JSON.stringify([
+    homeFocusRevision, sources.map(source => [source.sourceId, source.lastScanAt]), scanStatus?.finishedAt, stats?.assets
+  ])
   useEffect(() => {
     try {
       window.localStorage.setItem('ssm.sort.library', sortLibrary)
@@ -257,7 +274,7 @@ export function App() {
     }
   }, [sortAlbum])
 
-  /** 游戏库用「名称/最近」，相册用「最近/最早」；两处分别记住 */
+  /** 游戏库有游玩时间与拍摄时间，相册始终按拍摄时间。 */
   const inGameLibrary = page === 'library' && gameId === null
   const sort = inGameLibrary ? sortLibrary : sortAlbum
   const setSort = (next: string): void => {
@@ -476,19 +493,20 @@ export function App() {
   const galleryQuery = useMemo<ListAssetsPayload>(() => ({
     gameKey: gameId,
     query: search,
-    installed: installedParam,
+    installed: galleryInstalled,
     accountKey: accountFilter,
     sort: assetSort,
     capturedFrom: dateFrom || undefined,
     capturedTo: dateTo || undefined,
     limit: PAGE_SIZE
-  }), [gameId, search, installedParam, accountFilter, assetSort, dateFrom, dateTo])
+  }), [gameId, search, galleryInstalled, accountFilter, assetSort, dateFrom, dateTo])
+  const activeGalleryQuery = inGameLibrary ? null : galleryQuery
   const loadedGalleryQuery = useRef<typeof galleryQuery | null>(null)
 
   useLayoutEffect(() => {
     // 查询条件改变后，旧游标和仍在执行的请求立即失效。
     requestToken.current += 1
-  }, [page, galleryQuery])
+  }, [page, activeGalleryQuery, accountFilter])
 
   const refreshLibrary = useCallback(async () => {
     if (!hasApi || (page !== 'library' && page !== 'all')) return
@@ -501,21 +519,19 @@ export function App() {
     setLoadingMore(false)
 
     try {
-      if (page === 'library' && !gameId) {
-        const rows = await call((api) =>
-          api.listGames({ query: search, installed: installedParam, accountKey: accountFilter })
-        )
+      if (!activeGalleryQuery) {
+        const catalog = await call(api => api.listManagedGames({ accountKey: accountFilter }))
         if (token !== requestToken.current) return
-        setGames(rows)
+        setGames(catalog.games)
+        setManagedAccounts(catalog.accounts)
+        setCatalogAccountKey(accountFilter)
         setAssets([])
         setNextCursor(null)
       } else {
-        const result = await call((api) =>
-          api.listAssets(galleryQuery)
-        )
+        const result = await call(api => api.listAssets(activeGalleryQuery))
         if (token !== requestToken.current) return
         // 新查询用返回结果整体替换，不做追加
-        loadedGalleryQuery.current = galleryQuery
+        loadedGalleryQuery.current = activeGalleryQuery
         setAssets([...result.items])
         setNextCursor(result.nextCursor)
       }
@@ -527,7 +543,7 @@ export function App() {
         setLoading(false)
       }
     }
-  }, [hasApi, page, galleryQuery, gameId, search, installedParam, accountFilter])
+  }, [hasApi, page, activeGalleryQuery, accountFilter])
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -535,6 +551,20 @@ export function App() {
     }, 220)
     return () => clearTimeout(timer)
   }, [refreshLibrary])
+
+  useEffect(() => {
+    if (!hasApi || (page !== 'home' && !inGameLibrary)) return
+    let lastRefresh = performance.now()
+    const refreshOnFocus = () => {
+      const now = performance.now()
+      if (now - lastRefresh < 800) return
+      lastRefresh = now
+      if (page === 'home') setHomeFocusRevision(current => current + 1)
+      else void refreshLibrary()
+    }
+    window.addEventListener('focus', refreshOnFocus)
+    return () => window.removeEventListener('focus', refreshOnFocus)
+  }, [hasApi, inGameLibrary, page, refreshLibrary])
 
   /**
    * 追加下一页。
@@ -613,12 +643,50 @@ export function App() {
 
   const navigate = (next: Page) => {
     setPage(next)
-    setGameId(null)
+    setSelectedGame(null)
     setSearch('')
     setDateFrom('')
     setDateTo('')
+    setViewer(null)
+    if (page !== next || gameId !== null) {
+      setAssets([])
+      setNextCursor(null)
+      setLoading(true)
+      setLoadError(null)
+    }
+    if (next === 'clips') setRecordingKind('clip')
     // 排序按各自记忆保留，不再每次重置
     setDiagnostics(false)
+    window.scrollTo(0, 0)
+  }
+
+  const openGame = (game: ManagedGameDto) => {
+    if (page === 'home') {
+      setPage('library')
+      setAccountFilter(null)
+      setInstalledFilter('all')
+    }
+    setSelectedGame(game)
+    setSearch('')
+    setAssets([])
+    setNextCursor(null)
+    setLoading(true)
+    setLoadError(null)
+    window.scrollTo(0, 0)
+  }
+
+  const launchGame = async (game: ManagedGameDto) => {
+    const { appId } = game
+    if (!game.canLaunch || !appId || launchingAppId !== null) return
+    setLaunchingAppId(appId)
+    try {
+      await call(api => api.launchSteamGame({ appId }))
+      setToast(`已请求 Steam 启动 ${game.name}。`)
+    } catch (error) {
+      setToast(errorMessage(error))
+    } finally {
+      setLaunchingAppId(null)
+    }
   }
 
   const markImageFailed = useCallback((key: string) => {
@@ -635,16 +703,23 @@ export function App() {
     [imageAttempts]
   )
 
-  const visibleGames = useMemo<GameCard[]>(() => {
-    const cards = games.map(toGameCard)
-    return sort === 'name' ? [...cards].sort((a, b) => a.name.localeCompare(b.name, 'zh-CN')) : cards
-  }, [games, sort])
-
-  /** 游戏库按名称排，相册按拍摄时间排。 */
+  const visibleGames = useMemo(() => {
+    if (catalogAccountKey !== accountFilter) return []
+    const query = search.trim().toLowerCase()
+    const byName = (a: ManagedGameDto, b: ManagedGameDto) => a.name.localeCompare(b.name, 'zh-CN')
+    const byCapture = (a: ManagedGameDto, b: ManagedGameDto) =>
+      dateOrder(b.latestCapturedAt) - dateOrder(a.latestCapturedAt) || byName(a, b)
+    return games
+      .filter(game => (installedParam === null || (game.installed === installedParam && game.kind !== 'image-folder')) &&
+        (!query || game.name.toLowerCase().includes(query) || game.gameKey.toLowerCase().includes(query)))
+      .sort(sort === 'name' ? byName : (a, b) =>
+        (sort === 'played' ? dateOrder(b.lastPlayedAt) - dateOrder(a.lastPlayedAt) : 0) || byCapture(a, b))
+  }, [accountFilter, catalogAccountKey, games, installedParam, search, sort])
   const sortOptions = useMemo(
     () =>
       page === 'library' && !gameId
         ? [
+            { value: 'played', label: '最近游玩' },
             { value: 'recent', label: '最近拍摄' },
             { value: 'name', label: '游戏名称' }
           ]
@@ -661,15 +736,15 @@ export function App() {
       setAssets((current) => current.map((item) => item.assetId === assetId ? asset : item))
     }).catch(() => {})
   }, [])
-  const selectedGame = games.find((game) => game.gameKey === gameId) ?? null
-  const accountOptions = useMemo(
-    () =>
-      accounts.map((item) => ({
-        key: item.accountKey,
-        label: accountLabel(item.accountKey, item.displayName)
-      })),
-    [accounts]
-  )
+  const accountOptions = useMemo(() => {
+    const options = new Map(managedAccounts.map(item => [item.accountKey, item.label]))
+    for (const item of accounts) {
+      if (item.displayName || !options.has(item.accountKey)) {
+        options.set(item.accountKey, accountLabel(item.accountKey, item.displayName))
+      }
+    }
+    return Array.from(options, ([key, label]) => ({ key, label }))
+  }, [accounts, managedAccounts])
 
   const openSources = async () => {
     setSourcesOpen(true)
@@ -923,10 +998,10 @@ export function App() {
   const itemCount = page === 'library' && !gameId ? visibleGames.length : viewerItems.length
   const viewState = resolveLibraryViewState({
     hasApi,
-    loading,
+    loading: loading || (inGameLibrary && catalogAccountKey !== accountFilter && !loadError),
     error: loadError,
     itemCount,
-    hasAnyIndex: scannedOnce,
+    hasAnyIndex: scannedOnce || (inGameLibrary && (games.length > 0 || managedAccounts.length > 0)),
     filtered
   })
 
@@ -985,8 +1060,8 @@ export function App() {
     ) : viewState === 'loading' ? (
       <div className="empty-state">
         <ArrowsClockwiseIcon size={42} weight="light" />
-        <h2>正在读取索引</h2>
-        <p>从本机数据库加载游戏与截图。</p>
+        <h2>{inGameLibrary ? '正在读取游戏库' : '正在读取索引'}</h2>
+        <p>{inGameLibrary ? '正在加载本机 Steam 游戏与截图索引。' : '正在加载本机截图索引。'}</p>
       </div>
     ) : viewState === 'error' ? (
       <div className="empty-state">
@@ -1002,14 +1077,14 @@ export function App() {
       <div className="empty-state">
         <MagnifyingGlassIcon size={42} weight="light" />
         <h2>当前筛选没有匹配结果</h2>
-        <p>索引里已有数据，但这个条件下没有匹配项。</p>
+        <p>可以调整搜索或筛选条件。</p>
         <button onClick={clearFilters}>清除筛选</button>
       </div>
     ) : viewState === 'empty-scanned' ? (
       <div className="empty-state">
         <HardDrivesIcon size={42} weight="light" />
-        <h2>索引里目前没有截图</h2>
-        <p>来源已扫描过，但索引中没有资产。可以重新扫描，或检查来源目录是否仍然可用。</p>
+        <h2>{inGameLibrary ? '游戏库目前没有内容' : '索引里目前没有截图'}</h2>
+        <p>{inGameLibrary ? '可以在数据来源中检查 Steam 目录和截图文件夹。' : '可以重新扫描，或检查来源目录是否仍然可用。'}</p>
         {hasApi ? <button onClick={() => void openSources()}>打开数据来源</button> : null}
       </div>
     ) : (
@@ -1095,13 +1170,7 @@ export function App() {
             {selectedGame && (
               <button
                 className="back-link"
-                onClick={() => {
-                  setGameId(null)
-                  setSearch('')
-                  setDateFrom('')
-                  setDateTo('')
-                  // 返回游戏库时沿用游戏库自己的排序记忆
-                }}
+                onClick={() => navigate('library')}
               >
                 <ArrowLeftIcon size={16} />
                 游戏库
@@ -1110,6 +1179,7 @@ export function App() {
             <h1>
               {selectedGame?.name ??
                 {
+                  home: '首页',
                   library: '游戏库',
                   all: '全部截图',
                   clips: 'Steam 录像',
@@ -1117,21 +1187,26 @@ export function App() {
                   settings: '设置'
                 }[page]}
             </h1>
-            <p>
+            {page !== 'home' && <p>
               {selectedGame
                 ? `${selectedGame.assetCount} 张截图 · ${formatBytes(selectedGame.bytes)} · ${selectedGame.appKeyLabel}`
                 : {
-                    library: stats
-                      ? `${stats.games} 款游戏 · ${stats.assets} 张截图 · ${formatBytes(stats.bytes)}`
-                      : '按游戏收藏，随时重温。',
+                    library: `${visibleGames.length} 款游戏 · ${visibleGames.reduce((count, game) => count + game.assetCount, 0)} 张截图`,
                     all: '每一个值得留下的瞬间。',
                     clips: '播放已保存剪辑，或从后台录像选段导出。',
                     sync: '让珍贵的画面，在每台设备上延续。',
                     settings: '按你的习惯，安放每一份回忆。'
                   }[page]}
-            </p>
+            </p>}
+            {selectedGame && selectedGame.kind !== 'image-folder' && <div className="game-detail-actions">
+              {selectedGame.canLaunch && <button className="primary" disabled={launchingAppId !== null}
+                onClick={() => void launchGame(selectedGame)}>
+                <PlayIcon size={16} weight="fill" /> {launchingAppId === selectedGame.appId ? '正在打开 Steam…' : '启动游戏'}
+              </button>}
+              <span className="muted">{formatGameActivity(selectedGame)}</span>
+            </div>}
           </div>
-          {(page === 'library' || page === 'all') && (
+          {(page === 'home' || page === 'library' || page === 'all') && (
             <button className="primary" onClick={() => void openSources()}>
               <PlusIcon size={19} />
               数据来源
@@ -1140,7 +1215,18 @@ export function App() {
         </header>
 
 
-        {page === 'library' && !gameId && <SetupChecklist steps={setupSteps} />}
+        {page === 'home' && <Home revision={homeRevision} previewVersions={imageAttempts} launchingAppId={launchingAppId}
+          onLaunch={game => void launchGame(game)} onOpenGame={openGame} onOpenLibrary={() => navigate('library')}
+          onOpenSources={() => void openSources()} onOpenScreenshots={() => {
+            navigate('all')
+            setAccountFilter(null)
+            setInstalledFilter('all')
+          }} onOpenVideos={kind => {
+            navigate('clips')
+            setRecordingKind(kind)
+          }} />}
+
+        {inGameLibrary && !games.length && <SetupChecklist steps={setupSteps} />}
 
         {(page === 'library' || page === 'all') && (
           <>
@@ -1154,25 +1240,32 @@ export function App() {
                         { id: 'installed', title: '已安装' },
                         { id: 'uninstalled', title: '已卸载' }
                       ] as const
-                    ).map((item) => (
-                      <button
-                        key={item.id}
-                        className={installedFilter === item.id ? 'active' : ''}
-                        onClick={() => setInstalledFilter(item.id)}
-                      >
-                        {item.title}
-                        {item.id === 'all' && <small>{games.length}</small>}
-                      </button>
-                    ))}
+                    ).map((item) => {
+                      const active = installedFilter === item.id && accountFilter !== IMAGE_FOLDER_ACCOUNT_KEY
+                      return (
+                        <button
+                          key={item.id}
+                          className={active ? 'active' : ''}
+                          aria-pressed={active}
+                          onClick={() => {
+                            setInstalledFilter(item.id)
+                            if (accountFilter === IMAGE_FOLDER_ACCOUNT_KEY) setAccountFilter(null)
+                          }}
+                        >
+                          {item.title}
+                          {item.id === 'all' && <small>{games.length}</small>}
+                        </button>
+                      )
+                    })}
                     {accountOptions.map((option) => (
                       <button
                         key={option.key}
                         className={accountFilter === option.key ? 'active' : ''}
-                        onClick={() =>
-                          setAccountFilter((current) =>
-                            current === option.key ? null : option.key
-                          )
-                        }
+                        aria-pressed={accountFilter === option.key}
+                        onClick={() => {
+                          if (option.key === IMAGE_FOLDER_ACCOUNT_KEY) setInstalledFilter('all')
+                          setAccountFilter(current => current === option.key ? null : option.key)
+                        }}
                         title={option.key}
                       >
                         {option.label}
@@ -1231,11 +1324,9 @@ export function App() {
             )}
             <div className="result-toolbar">
               <span>
-                {page === 'library' && !gameId
-                  ? `${visibleGames.length} 款游戏 · ${visibleGames.reduce((count, game) => count + game.assetCount, 0)} 张截图`
-                  : selectedGame
-                    ? (selectedGame.kind === 'image-folder' ? '截图文件夹' : '游戏相册')
-                    : '所有游戏的截图'}
+                {!inGameLibrary && (selectedGame
+                  ? (selectedGame.kind === 'image-folder' ? '截图文件夹' : '游戏相册')
+                  : '所有游戏的截图')}
               </span>
               <div className="sort-label" ref={sortMenuRef}>
                 <span>排序</span>
@@ -1277,8 +1368,9 @@ export function App() {
 
             {listVisible && page === 'library' && !gameId ? (
               <div className="game-grid">
-                {visibleGames.map((game) => {
-                  const coverKey = IMAGE_FAILURE_KEYS.cover(game.key)
+                {visibleGames.map((entry) => {
+                  const game = toGameCard(entry)
+                  const coverKey = IMAGE_FAILURE_KEYS.cover(`${game.key}:${game.coverUrl ?? ''}`)
                   const coverFailed = failedImages.has(coverKey)
                   const coverUnavailable = !game.coverUrl || coverFailed
                   return (
@@ -1286,42 +1378,39 @@ export function App() {
                       {/* 进入相册是卡片主体按钮；重试是并列按钮，不嵌套在按钮里 */}
                       <button
                         className="card-main"
-                        onClick={() => {
-                          setGameId(game.key)
-                          setSearch('')
-                          // 进入相册时沿用相册自己的排序记忆
-                        }}
+                        onClick={() => openGame(entry)}
                       >
                         <div className="card-image">
                           {coverUnavailable ? (
                             <div className="card-missing">
                               <ImagesIcon size={20} weight="light" />
-                              <span>{coverFailed ? '封面加载失败' : '暂无可用截图'}</span>
+                              <span>{coverFailed ? '封面加载失败' : '暂无封面'}</span>
                             </div>
                           ) : (
                             <img
                               src={imageSrc(coverKey, game.coverUrl!)}
-                              alt={`${game.name} 最近一张截图`}
+                              alt=""
                               loading="lazy"
                               decoding="async"
                               onError={() => markImageFailed(coverKey)}
                             />
                           )}
-                          <span className="image-count">
+                          {game.assetCount > 0 && <span className="image-count">
                             <ImagesIcon size={14} />
                             {game.assetCount} 张
-                          </span>
+                          </span>}
                           <span className="card-open">
                             <ArrowRightIcon size={20} />
                           </span>
                         </div>
-                        <div className="card-body">
-                          <h2>{game.name}</h2>
-                          <p>{game.keyLabel}</p>
-                          <div className="card-meta">
-                            {game.kind !== 'image-folder' && <span>{game.installed ? '已安装' : '已卸载'}</span>}
-                            <span>{game.bytesLabel}</span>
+                        <div className="card-body managed-card-body">
+                          <div className="managed-card-heading">
+                            <h2>{game.name}</h2>
+                            {game.kind !== 'image-folder' && <span className="managed-card-status" data-installed={game.installed}>
+                              {game.installed ? '已安装' : '已卸载'}
+                            </span>}
                           </div>
+                          <p>{game.kind === 'image-folder' ? `${game.keyLabel} · ${game.bytesLabel}` : formatGameActivity(entry)}</p>
                         </div>
                       </button>
                       {coverFailed && game.coverUrl ? (
@@ -1430,12 +1519,19 @@ export function App() {
                 )}
               </>
             ) : (
-              emptyBlock
+              selectedGame && !loading && !loadError && !search.trim() && !dateFrom && !dateTo && selectedGame.assetCount === 0
+                ? <div className="empty-state">
+                    <ImagesIcon size={42} weight="light" />
+                    <h2>这个游戏还没有截图</h2>
+                    <p>在 Steam 截图后，可以扫描对应的数据来源。</p>
+                  </div>
+                : emptyBlock
             )}
           </>
         )}
 
-        {page === 'clips' && <SteamClips />}
+        {inGameLibrary && games.length > 0 && <SetupChecklist steps={setupSteps} />}
+        {page === 'clips' && <SteamClips key={recordingKind} initialKind={recordingKind} />}
         {page === 'sync' && <SyncCenter />}
         {page === 'settings' && (
           <div className="settings-page settings-stack">

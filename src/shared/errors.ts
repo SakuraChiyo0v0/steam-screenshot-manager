@@ -22,6 +22,8 @@ export const ERROR_CODES = {
   SRC_UNREADABLE: 'SRC_UNREADABLE',
   /** VDF/ACF/shortcuts.vdf 解析失败 */
   SRC_VDF_PARSE: 'SRC_VDF_PARSE',
+  STEAM_GAME_NOT_INSTALLED: 'STEAM_GAME_NOT_INSTALLED',
+  STEAM_LAUNCH_FAILED: 'STEAM_LAUNCH_FAILED',
   /** 已有同类任务在执行 */
   JOB_RUNNING: 'JOB_RUNNING',
   JOB_CANCELLED: 'JOB_CANCELLED',
@@ -75,6 +77,8 @@ export const ERROR_META: Readonly<Record<ErrorCode, ErrorCodeMeta>> = {
   SRC_NOT_FOUND: { message: '来源目录不存在或不可读', retriable: true },
   SRC_UNREADABLE: { message: '来源目录读取失败', retriable: true },
   SRC_VDF_PARSE: { message: 'VDF/ACF 文件解析失败', retriable: false },
+  STEAM_GAME_NOT_INSTALLED: { message: '在本机 Steam 找不到这个游戏的安装记录', retriable: true },
+  STEAM_LAUNCH_FAILED: { message: '无法打开 Steam，请检查 Steam 客户端是否正常运行', retriable: true },
   JOB_RUNNING: { message: '已有同类任务正在执行', retriable: true },
   JOB_CANCELLED: { message: '任务已停止', retriable: true },
   DAV_AUTH: { message: '远端认证失败，请检查账号或应用密码', retriable: false },

@@ -85,7 +85,11 @@ function FragmentPlayer({ clip, revision, stream, initialTime, onFallback }: {
   )
 }
 
-function ClipPlayer({ clip, onClose }: { clip: SteamClipSummary; onClose: () => void }) {
+export function ClipPlayer({ clip, autoStart = false, onClose }: {
+  clip: SteamClipSummary
+  autoStart?: boolean
+  onClose: () => void
+}) {
   const background = clip.kind === 'background'
   const duration = clip.durationSeconds ?? 0
   const limit = Math.floor(duration * 1000 + 0.000001) / 1000
@@ -123,13 +127,13 @@ function ClipPlayer({ clip, onClose }: { clip: SteamClipSummary; onClose: () => 
     }
   }
 
-  const openRecording = useEffectEvent(() => void prepare())
+  const openVideo = useEffectEvent(() => void prepare())
   useEffect(() => {
-    if (background && !opened.current) {
+    if ((background || autoStart) && !opened.current) {
       opened.current = true
-      openRecording()
+      openVideo()
     }
-  }, [background])
+  }, [background, autoStart])
 
   const save = async () => {
     if (!prepared || (background && !range)) return
@@ -208,13 +212,13 @@ function ClipPlayer({ clip, onClose }: { clip: SteamClipSummary; onClose: () => 
   )
 }
 
-export function SteamClips() {
+export function SteamClips({ initialKind = 'clip' }: { initialKind?: SteamMediaKind } = {}) {
   const [catalog, setCatalog] = useState<SteamClipCatalog | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [game, setGame] = useState('')
   const [account, setAccount] = useState('')
-  const [kind, setKind] = useState<SteamMediaKind>('clip')
+  const [kind, setKind] = useState<SteamMediaKind>(initialKind)
   const [selected, setSelected] = useState<SteamClipSummary | null>(null)
 
   useEffect(() => {

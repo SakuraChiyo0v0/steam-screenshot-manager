@@ -165,7 +165,7 @@ export async function hashFile(absolutePath: string): Promise<string> {
 }
 
 /** 收集根目录下所有可读的已安装清单：根自身的 steamapps，以及 libraryfolders 中真实存在的库。 */
-function collectInstalledApps(rootPath: string): Map<string, string | null> {
+export function collectInstalledApps(rootPath: string): Map<string, string | null> {
   const installed = new Map<string, string | null>()
   const steamappsDirs = [join(rootPath, 'steamapps')]
 

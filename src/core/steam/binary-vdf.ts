@@ -29,7 +29,10 @@ export interface BinaryVdfObject {
 class BinaryVdfReader {
   private offset = 0
 
-  constructor(private readonly buffer: Buffer) {}
+  constructor(
+    private readonly buffer: Buffer,
+    private readonly keys?: readonly string[]
+  ) {}
 
   private ensure(length: number): void {
     if (this.offset + length > this.buffer.length) {
@@ -67,6 +70,17 @@ class BinaryVdfReader {
     return value
   }
 
+  private readKey(): string {
+    if (!this.keys) return this.readCString()
+    this.ensure(4)
+    const key = this.keys[this.buffer.readUInt32LE(this.offset)]
+    this.offset += 4
+    if (key === undefined) {
+      throw new AppError('SRC_VDF_PARSE', '二进制 VDF 的键超出字符串表')
+    }
+    return key
+  }
+
   readObject(): BinaryVdfObject {
     const result: BinaryVdfObject = {}
 
@@ -77,11 +91,11 @@ class BinaryVdfReader {
       }
 
       const type = this.readByte()
-      if (type === TYPE_OBJECT_END) {
+      if (type === TYPE_OBJECT_END || (this.keys && type === 0x0b)) {
         return result
       }
 
-      const key = this.readCString()
+      const key = this.readKey()
 
       switch (type) {
         case TYPE_OBJECT_START:
@@ -128,8 +142,8 @@ class BinaryVdfReader {
   }
 }
 
-export function parseBinaryVdf(buffer: Buffer): BinaryVdfObject {
-  return new BinaryVdfReader(buffer).readObject()
+export function parseBinaryVdf(buffer: Buffer, keys?: readonly string[]): BinaryVdfObject {
+  return new BinaryVdfReader(buffer, keys).readObject()
 }
 
 export interface NonSteamShortcut {

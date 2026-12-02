@@ -5,9 +5,10 @@
  *   - 类型筛选 → 改为账号与安装状态筛选（真实维度）
  *   - 英文名   → 显示 steam-<AppID> / shortcut-<gameID>（gameKey 本身）
  *   - 截图标题 → 显示原文件名，并给出拍摄时间来源
- *   - 游戏封面 → 该游戏最近一张真实截图
+ *   - 游戏封面 → 优先使用最近的可用截图，接着使用 Steam 本地封面
  */
 
+import type { ManagedGameDto } from '@shared/managed-games'
 import type { CaptureTimeSourceType, GalleryAssetDto, GalleryGameDto } from '@shared/types'
 
 export interface GameCard {
@@ -79,6 +80,36 @@ export function formatCapturedAt(iso: string | null): string {
   }
   const pad = (value: number): string => String(value).padStart(2, '0')
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
+}
+
+const RELATIVE_ACTIVITY_TIME = new Intl.RelativeTimeFormat('zh-CN', { numeric: 'auto' })
+const ACTIVITY_HOURS = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 1 })
+
+/** 按时间排序时，未知排在有效日期之后。 */
+export function dateOrder(iso: string | null): number {
+  if (iso === null) return 0
+  const time = Date.parse(iso)
+  return Number.isFinite(time) ? time : 0
+}
+
+export function formatLastPlayedAt(iso: string | null, now = Date.now()): string | null {
+  const time = dateOrder(iso)
+  if (!iso || !time) return null
+  const ageMinutes = Math.max(0, Math.floor((now - time) / 60_000))
+  if (ageMinutes === 0) return '刚刚'
+  if (ageMinutes < 60) return RELATIVE_ACTIVITY_TIME.format(-ageMinutes, 'minute')
+  if (ageMinutes < 24 * 60) return RELATIVE_ACTIVITY_TIME.format(-Math.floor(ageMinutes / 60), 'hour')
+  const ageDays = Math.floor(ageMinutes / (24 * 60))
+  return ageDays < 7 ? RELATIVE_ACTIVITY_TIME.format(-ageDays, 'day') : formatCapturedAt(iso).slice(0, 10)
+}
+
+export function formatGameActivity(game: Pick<ManagedGameDto, 'lastPlayedAt' | 'playtimeMinutes'>): string {
+  const lastPlayed = formatLastPlayedAt(game.lastPlayedAt)
+  const minutes = game.playtimeMinutes
+  const playtime = minutes === null || !Number.isFinite(minutes) || minutes < 0
+    ? null
+    : minutes < 60 ? `累计 ${minutes} 分钟` : `累计 ${ACTIVITY_HOURS.format(minutes / 60)} 小时`
+  return [lastPlayed && `${lastPlayed}游玩`, playtime].filter(Boolean).join(' · ') || '暂无游玩记录'
 }
 
 export function toGameCard(game: GalleryGameDto): GameCard {

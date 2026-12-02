@@ -20,6 +20,7 @@ import { notePreviewRequest, requestPreview } from './preview-queue'
 import { materializeAsset } from './asset-materialize'
 import { compatibleImagePath, generateAssetPreview } from './image-compatibility'
 import { resolveClipFragment, resolveClipMedia } from './steam-clip-job'
+import { resolveSteamGameCover, STEAM_GAME_COVER_HOST } from './steam-game-library'
 import { fileStreamResponse } from './clip-media'
 import { mediaTypeFor } from '@core/sync/library-remote'
 
@@ -82,6 +83,11 @@ export function registerAssetProtocol(userDataRoot: string): void {
   protocol.handle(ASSET_SCHEME, async (request) => {
     try {
       const url = new URL(request.url)
+      if (url.hostname === STEAM_GAME_COVER_HOST) {
+        if (request.method !== 'GET') return new Response(null, { status: 405, headers: { Allow: 'GET' } })
+        const path = await resolveSteamGameCover(url.pathname)
+        return path ? await imageResponse(path, request) : new Response(null, { status: 404 })
+      }
       if (url.hostname === 'clip-fragment') {
         if (request.method !== 'GET') return new Response(null, { status: 405, headers: { Allow: 'GET' } })
         const match = /^\/([a-f0-9]{64})\/([01])\/(0|[1-9]\d{0,8})$/.exec(url.pathname)

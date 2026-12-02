@@ -6,6 +6,7 @@
  */
 
 import { readFileSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
 import { parse } from '@node-steam/vdf'
 import { AppError } from '@shared/errors'
 
@@ -24,6 +25,10 @@ function parseFile(file: string): VdfNode {
     throw new AppError('SRC_UNREADABLE', `无法读取 ${file}：${detail}`)
   }
 
+  return parseText(file, text)
+}
+
+function parseText(file: string, text: string): VdfNode {
   try {
     const parsed: unknown = parse(text)
     if (!isRecord(parsed)) {
@@ -183,6 +188,49 @@ export function readLoginUsers(file: string): LoginUser[] {
       accountName: typeof accountName === 'string' ? accountName : null,
       personaName: typeof personaName === 'string' ? personaName : null
     })
+  }
+  return result
+}
+
+export interface SteamPlaytime {
+  readonly lastPlayedAt: string | null
+  readonly playtimeMinutes: number | null
+}
+
+/** Steam AppID 和磁盘账号目录名都是无符号 32 位整数。 */
+export function isSteamAppId(value: unknown): value is string {
+  return typeof value === 'string' && /^[1-9]\d{0,9}$/.test(value) && Number(value) <= 0xffffffff
+}
+
+function field(node: unknown, key: string): unknown {
+  return isRecord(node)
+    ? Object.entries(node).find(([name]) => name.toLowerCase() === key)?.[1]
+    : undefined
+}
+
+function integer(value: unknown, max: number): number | null {
+  const number = toNumberOrNull(value)
+  return number !== null && Number.isSafeInteger(number) && number >= 0 && number <= max
+    ? number
+    : null
+}
+
+/** 每账号的本地游玩缓存。时间字段是 Unix 秒，累计时长字段是分钟。 */
+export async function readSteamPlaytime(file: string): Promise<Map<string, SteamPlaytime>> {
+  const root = parseText(file, await readFile(file, 'utf8'))
+  const apps = ['userlocalconfigstore', 'software', 'valve', 'steam', 'apps'].reduce<unknown>(field, root)
+  const result = new Map<string, SteamPlaytime>()
+  if (!isRecord(apps)) return result
+  for (const [appId, app] of Object.entries(apps)) {
+    if (!isSteamAppId(appId)) continue
+    const lastPlayed = integer(field(app, 'lastplayed'), 0xffffffff)
+    const playtimeMinutes = integer(field(app, 'playtime'), Number.MAX_SAFE_INTEGER)
+    if (lastPlayed || playtimeMinutes !== null) {
+      result.set(appId, {
+        lastPlayedAt: lastPlayed ? new Date(lastPlayed * 1000).toISOString() : null,
+        playtimeMinutes
+      })
+    }
   }
   return result
 }

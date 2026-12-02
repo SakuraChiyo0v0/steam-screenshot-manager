@@ -137,6 +137,30 @@ describe('游戏列表统计', () => {
     expect(listGames(db, { query: '不存在的游戏' })).toHaveLength(0)
   })
 
+  it('选择账号后，游戏封面也只取该账号的截图', () => {
+    const ownCover = listGames(db)[0]!.coverAssetId
+    writeScanOutcome(db, {
+      sourceId: SOURCE_ID,
+      seenAt: SEEN_AT,
+      outcome: {
+        profiles: [],
+        games: [],
+        candidates: [
+          candidate('438100/screenshots/newer.jpg', 'dd', {
+            accountId: '1000000002',
+            capturedAt: '2026-05-04T00:00:00.000Z'
+          })
+        ],
+        failures: [],
+        cancelled: false,
+        scannedAccounts: ['1000000002']
+      }
+    })
+
+    expect(listGames(db)[0]!.coverAssetId).not.toBe(ownCover)
+    expect(listGames(db, { accountKey: 'steam-1000000001' })[0]!.coverAssetId).toBe(ownCover)
+  })
+
   it('游戏查询结果不含来源根路径', () => {
     expect(JSON.stringify(listGames(db, {}))).not.toContain(ROOT)
   })

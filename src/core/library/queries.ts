@@ -97,6 +97,7 @@ export function listGames(db: SqliteDatabase, options: ListGamesOptions = {}): G
   }
 
   const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : ''
+  const scopeCoverToAccount = Boolean(options.accountKey)
 
   const rows = db
     .prepare(
@@ -112,6 +113,7 @@ export function listGames(db: SqliteDatabase, options: ListGamesOptions = {}): G
          GROUP_CONCAT(DISTINCT a.account_key)              AS accounts,
          (SELECT a2.asset_id FROM assets a2
             WHERE a2.game_key = a.game_key
+              ${scopeCoverToAccount ? 'AND a2.account_key = a.account_key' : ''}
               AND (EXISTS (SELECT 1 FROM source_files sf2 WHERE sf2.asset_id = a2.asset_id AND sf2.present = 1)
                    OR EXISTS (SELECT 1 FROM local_copies lc2 WHERE lc2.asset_id = a2.asset_id AND lc2.present = 1))
             ORDER BY COALESCE(a2.captured_at, '') DESC, a2.asset_id
@@ -119,6 +121,7 @@ export function listGames(db: SqliteDatabase, options: ListGamesOptions = {}): G
          (SELECT COALESCE(MAX(sf3.has_thumbnail), 0) FROM source_files sf3
             WHERE sf3.asset_id = (SELECT a3.asset_id FROM assets a3
                                     WHERE a3.game_key = a.game_key
+                                      ${scopeCoverToAccount ? 'AND a3.account_key = a.account_key' : ''}
                                       AND (EXISTS (SELECT 1 FROM source_files sf4 WHERE sf4.asset_id = a3.asset_id AND sf4.present = 1)
                                            OR EXISTS (SELECT 1 FROM local_copies lc4 WHERE lc4.asset_id = a3.asset_id AND lc4.present = 1))
                                     ORDER BY COALESCE(a3.captured_at, '') DESC, a3.asset_id

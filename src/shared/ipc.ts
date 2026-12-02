@@ -6,6 +6,7 @@
  */
 
 import type { Err, Ok } from './errors'
+import type { ManagedGameCatalogDto } from './managed-games'
 import type { SteamClipCatalog, SteamClipPlayback, SteamMediaRange } from './steam-clip'
 import type { SteamScreenshotPreview, SteamScreenshotResult, SteamScreenshotState, SteamScreenshotTarget } from './steam-screenshot'
 import type {
@@ -84,6 +85,8 @@ export const IPC_CHANNELS = {
   // 图库查询
   libraryStats: 'library:stats',
   libraryListGames: 'library:listGames',
+  libraryListManagedGames: 'library:listManagedGames',
+  steamLaunchGame: 'steam:launchGame',
   libraryListAccounts: 'library:listAccounts',
   libraryListAssets: 'library:listAssets',
   libraryGetAsset: 'library:getAsset',
@@ -174,6 +177,8 @@ export const EXPOSED_METHODS = [
   'getScanStatus',
   'getLibraryStats',
   'listGames',
+  'listManagedGames',
+  'launchSteamGame',
   'listAccounts',
   'listAssets',
   'getAsset',
@@ -267,6 +272,8 @@ export const METHOD_TO_CHANNEL: Readonly<Record<ExposedMethod, IpcChannel>> = {
   getScanStatus: IPC_CHANNELS.scanStatus,
   getLibraryStats: IPC_CHANNELS.libraryStats,
   listGames: IPC_CHANNELS.libraryListGames,
+  listManagedGames: IPC_CHANNELS.libraryListManagedGames,
+  launchSteamGame: IPC_CHANNELS.steamLaunchGame,
   listAccounts: IPC_CHANNELS.libraryListAccounts,
   listAssets: IPC_CHANNELS.libraryListAssets,
   getAsset: IPC_CHANNELS.libraryGetAsset,
@@ -444,6 +451,8 @@ export interface RendererApi {
 
   getLibraryStats(): Promise<IpcResult<LibraryStatsDto>>
   listGames(payload?: ListGamesPayload): Promise<IpcResult<GalleryGameDto[]>>
+  listManagedGames(payload?: { readonly accountKey?: string | null }): Promise<IpcResult<ManagedGameCatalogDto>>
+  launchSteamGame(payload: { readonly appId: string }): Promise<IpcResult<void>>
   listAccounts(): Promise<IpcResult<AccountSummaryDto[]>>
   listAssets(payload?: ListAssetsPayload): Promise<IpcResult<GalleryPageDto>>
   getAsset(payload: AssetIdPayload): Promise<IpcResult<GalleryAssetDto>>
