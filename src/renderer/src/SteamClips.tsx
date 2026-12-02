@@ -1,9 +1,10 @@
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
-import { ArrowClockwiseIcon, DownloadSimpleIcon, FilmStripIcon, FolderOpenIcon, PlayIcon, XIcon } from '@phosphor-icons/react'
-import { formatMediaTime, mediaRange, parseMediaTime, type SteamClipCatalog, type SteamClipPlayback, type SteamClipSummary, type SteamFragmentStream, type SteamMediaKind } from '@shared/steam-clip'
+import { ArrowClockwiseIcon, DownloadSimpleIcon, FilmStripIcon, FolderOpenIcon, PlayIcon, ScissorsIcon, XIcon } from '@phosphor-icons/react'
+import { formatMediaTime, mediaRange, parseMediaTime, type SteamClipCatalog, type SteamClipPlayback, type SteamClipSummary, type SteamMediaKind } from '@shared/steam-clip'
 import { call } from './api'
 import { Modal } from './Modal'
-import { streamStart, streamSteamVideo, type SteamPlaybackProblem } from './steam-fragment-player'
+import { ClipPlayback, type ClipPlaybackControls } from './ClipPlayback'
+import { ClipTrimEditor, MIN_TRIM_MILLISECONDS } from './ClipTrimEditor'
 import { formatCapturedAt } from './view-model'
 import './steam-recording.css'
 
@@ -34,57 +35,6 @@ function ClipCover({ clip }: { clip: SteamClipSummary }) {
   )
 }
 
-function FragmentPlayer({ clip, revision, stream, initialTime, onFallback }: {
-  clip: SteamClipSummary
-  revision: string
-  stream: SteamFragmentStream
-  initialTime: number
-  onFallback: (position: number) => void
-}) {
-  const video = useRef<HTMLVideoElement>(null)
-  const playback = useRef<ReturnType<typeof streamSteamVideo> | null>(null)
-  const [problem, setProblem] = useState<SteamPlaybackProblem | null>(null)
-  const [position, setPosition] = useState(initialTime)
-  const fallback = useEffectEvent(onFallback)
-  const start = streamStart(stream)
-
-  useEffect(() => {
-    const element = video.current
-    if (!element) return
-    const controls = streamSteamVideo(element, clip.id, revision, stream,
-      () => fallback(Math.max(0, element.currentTime - start)), setProblem, initialTime)
-    playback.current = controls
-    return () => {
-      playback.current = null
-      controls.dispose()
-    }
-  }, [clip.id, revision, stream, start, initialTime])
-
-  return (
-    <>
-      <video ref={video} className="clip-fragment-video" controls playsInline poster={clip.coverUrl ?? undefined}
-        aria-label="Steam 视频播放器" onTimeUpdate={event =>
-          setPosition(Math.max(0, Math.min(stream.duration, event.currentTarget.currentTime - start)))
-        } />
-      <label className="clip-progress">
-        <span>{formatMediaTime(position)}</span>
-        <input type="range" min={0} max={stream.duration} step={0.01} value={position}
-          aria-label="播放进度" aria-valuetext={formatMediaTime(position, true)}
-          onChange={event => {
-            if (video.current && video.current.readyState > 0) {
-              const time = Number(event.currentTarget.value)
-              setPosition(time)
-              playback.current?.seek(time)
-            }
-          }} />
-        <span>{formatMediaTime(stream.duration)}</span>
-      </label>
-      {problem && <p role="alert">{problem.message}</p>}
-      {problem?.retryable && <button onClick={() => playback.current?.retry()}>重试读取</button>}
-    </>
-  )
-}
-
 export function ClipPlayer({ clip, autoStart = false, onClose }: {
   clip: SteamClipSummary
   autoStart?: boolean
@@ -92,13 +42,18 @@ export function ClipPlayer({ clip, autoStart = false, onClose }: {
 }) {
   const background = clip.kind === 'background'
   const duration = clip.durationSeconds ?? 0
-  const limit = Math.floor(duration * 1000 + 0.000001) / 1000
+  const durationMs = Math.floor(duration * 1000 + 0.000001)
   const [start, setStart] = useState('0:00')
-  const [end, setEnd] = useState(() => formatMediaTime(Math.min(30, limit), true))
+  const [end, setEnd] = useState('0:00')
   const [prepared, setPrepared] = useState<SteamClipPlayback | null>(null)
   const [initialTime, setInitialTime] = useState(0)
-  const [showExport, setShowExport] = useState(false)
+  const [editing, setEditing] = useState(false)
+  const [ready, setReady] = useState(false)
+  const [previewing, setPreviewing] = useState(false)
+  const [playhead, setPlayhead] = useState(0)
+  const player = useRef<ClipPlaybackControls>(null)
   const opened = useRef(false)
+  const startInitialized = useRef(false)
   const [preparing, setPreparing] = useState(false)
   const [exporting, setExporting] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -106,13 +61,50 @@ export function ClipPlayer({ clip, autoStart = false, onClose }: {
   const range = mediaRange(parseMediaTime(start), parseMediaTime(end), duration)
 
   const changeRange = (edge: 'start' | 'end', value: string) => {
+    player.current?.stopPreview()
     if (edge === 'start') setStart(value)
     else setEnd(value)
     setExported(null)
     setError(null)
   }
 
+  const openEditor = () => {
+    const position = player.current?.position() ?? 0
+    setPlayhead(position)
+    if (!editing && !startInitialized.current) {
+      const from = background ? Math.min(Math.round(position * 1000), durationMs - MIN_TRIM_MILLISECONDS) : 0
+      setStart(formatMediaTime(from / 1000, true))
+      setEnd(formatMediaTime((background ? Math.min(from + 30_000, durationMs) : durationMs) / 1000, true))
+      startInitialized.current = true
+    }
+    setExported(null)
+    setEditing(true)
+  }
+
+  const mark = (edge: 'start' | 'end') => {
+    const position = player.current?.position()
+    if (position == null) return
+    const ms = Math.min(Math.round(position * 1000), durationMs)
+    if (edge === 'start') {
+      const from = Math.min(ms, durationMs - MIN_TRIM_MILLISECONDS)
+      const to = parseMediaTime(end)
+      if (to === null || Math.round(to * 1000) < from + MIN_TRIM_MILLISECONDS || to > duration) {
+        setEnd(formatMediaTime((from + MIN_TRIM_MILLISECONDS) / 1000, true))
+      }
+      changeRange('start', formatMediaTime(from / 1000, true))
+    } else {
+      const to = Math.max(ms, MIN_TRIM_MILLISECONDS)
+      const from = parseMediaTime(start)
+      if (from === null || Math.round(from * 1000) > to - MIN_TRIM_MILLISECONDS) {
+        setStart(formatMediaTime((to - MIN_TRIM_MILLISECONDS) / 1000, true))
+      }
+      changeRange('end', formatMediaTime(to / 1000, true))
+    }
+  }
+
   const prepare = async (compatible = false, position = 0) => {
+    setReady(false)
+    setPreviewing(false)
     if (compatible) setPrepared(null)
     setPreparing(true)
     setError(null)
@@ -136,12 +128,13 @@ export function ClipPlayer({ clip, autoStart = false, onClose }: {
   }, [background, autoStart])
 
   const save = async () => {
-    if (!prepared || (background && !range)) return
+    if (!prepared || ((background || editing) && !range)) return
+    player.current?.stopPreview()
     setExporting(true)
     setError(null)
     setExported(null)
     try {
-      const result = await call(api => api.exportSteamClip({ id: clip.id, revision: prepared.revision, range: background ? range ?? undefined : undefined }))
+      const result = await call(api => api.exportSteamClip({ id: clip.id, revision: prepared.revision, range: editing ? range ?? undefined : undefined }))
       if (result) setExported(result.fileName)
     } catch (error) {
       setError(message(error))
@@ -151,7 +144,7 @@ export function ClipPlayer({ clip, autoStart = false, onClose }: {
   }
 
   return (
-    <Modal label={`${clip.gameName} 的${background ? '后台录像' : '剪辑'}`} className="clip-player" onClose={() => {
+    <Modal label={`${clip.gameName} 的${background ? '后台录像' : '剪辑'}`} className={editing ? 'clip-player clip-trimmed' : 'clip-player'} onClose={() => {
       if (!preparing && !exporting) onClose()
     }}>
       <div className="clip-player-body">
@@ -162,34 +155,25 @@ export function ClipPlayer({ clip, autoStart = false, onClose }: {
           </div>
           <button aria-label="关闭播放器" onClick={onClose} disabled={preparing || exporting}><XIcon size={18} /></button>
         </header>
-        {prepared?.stream
-          ? <FragmentPlayer key={prepared.revision} clip={clip} revision={prepared.revision} stream={prepared.stream}
-              initialTime={initialTime} onFallback={position => {
-                if (prepared.stream.compatible) {
+        {prepared
+          ? <ClipPlayback key={prepared.revision} ref={player} clip={clip} prepared={prepared}
+              initialTime={initialTime} showProgress={!editing} onPosition={editing ? setPlayhead : undefined}
+              onReady={() => setReady(true)} onPreviewChange={setPreviewing}
+              onError={() => {
+                setReady(false)
+                setError('播放器无法打开这份视频。')
+              }} onFallback={position => {
+                if (prepared.stream?.compatible) {
                   setPrepared(null)
+                  setReady(false)
+                  setPreviewing(false)
                   setError('无法读取或转换这段录像。请确认录像分片仍可访问。')
                 } else void prepare(true, position)
               }} />
-          : prepared
-          ? <video controls autoPlay playsInline src={prepared.videoUrl} poster={clip.coverUrl ?? undefined}
-              onError={() => setError('播放器无法打开这份视频。')} aria-label="Steam 视频播放器" />
           : <ClipCover clip={clip} />}
-        {background && showExport && (
-          <div className="clip-range">
-            <div className="clip-filters">
-              <label>导出起点 <input value={start} onChange={event => changeRange('start', event.target.value)}
-                disabled={preparing || exporting} inputMode="text" spellCheck={false} /></label>
-              <label>导出终点 <input value={end} onChange={event => changeRange('end', event.target.value)}
-                disabled={preparing || exporting} inputMode="text" spellCheck={false} /></label>
-            </div>
-            <p className="panel-note">
-              {range
-                ? `保留范围 0:00–${formatMediaTime(limit, true)} · 已选 ${formatMediaTime(range.endSeconds - range.startSeconds, true)}`
-                : `请输入 0:00–${formatMediaTime(limit, true)} 内的起止时间，至少相差 0.1 秒。`}
-              {clip.sourceStartSeconds ? ` · 保留部分从原录像 ${formatMediaTime(clip.sourceStartSeconds, true)} 开始` : ''}
-            </p>
-          </div>
-        )}
+        {editing && <ClipTrimEditor durationMs={durationMs} start={start} end={end} position={playhead}
+          range={range} disabled={preparing || exporting} canMark={ready} onChange={changeRange} onMark={mark}
+          onSeek={time => player.current?.seekTo(time)} />}
         {preparing && <p role="status">正在准备预览…</p>}
         {error && <p role="alert">{error}</p>}
         {exported && <p role="status">已导出 {exported}</p>}
@@ -198,13 +182,23 @@ export function ClipPlayer({ clip, autoStart = false, onClose }: {
             <PlayIcon size={18} /> 播放
           </button>}
           {preparing && <button onClick={() => void call(api => api.cancelSteamClip()).catch(error => setError(message(error)))}>取消准备</button>}
-          {prepared && background && !showExport && <button className="primary" onClick={() => setShowExport(true)}>
-            <DownloadSimpleIcon size={18} /> 选段导出
+          {prepared && !editing && durationMs >= MIN_TRIM_MILLISECONDS && <button onClick={openEditor}>
+            <ScissorsIcon size={18} /> 裁剪片段
           </button>}
-          {prepared && background && showExport && <button onClick={() => setShowExport(false)} disabled={exporting}>收起选段</button>}
-          {prepared && (!background || showExport) && <button className="primary" onClick={() => void save()}
-            disabled={exporting || (background && !range)}>
-            <DownloadSimpleIcon size={18} /> {exporting ? '正在导出…' : '导出 MP4'}
+          {editing && <>
+            <button onClick={() => {
+              player.current?.stopPreview()
+              setExported(null)
+              setEditing(false)
+            }} disabled={preparing || exporting}>收起裁剪</button>
+            <button aria-pressed={previewing} disabled={!ready || !range || preparing || exporting} onClick={() => {
+              if (previewing) player.current?.stopPreview()
+              else if (range) setError(player.current?.previewRange(range) ? null : '视频还在加载，请稍后预览。')
+            }}><PlayIcon size={18} /> {previewing ? '暂停选段' : '预览选段'}</button>
+          </>}
+          {prepared && (!background || editing) && <button className="primary" onClick={() => void save()}
+            disabled={exporting || (editing && !range)}>
+            <DownloadSimpleIcon size={18} /> {exporting ? '正在导出…' : editing ? '导出选段 MP4' : '导出 MP4'}
           </button>}
         </div>
       </div>

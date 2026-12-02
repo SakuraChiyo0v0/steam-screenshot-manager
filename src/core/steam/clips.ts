@@ -230,13 +230,19 @@ export async function readClipSession(clip: SteamClip): Promise<ClipSession> {
   return session
 }
 
-export function selectClipTracks(session: ClipSession, range?: SteamMediaRange): {
+export function selectClipTracks(session: ClipSession, range?: SteamMediaRange, kind: SteamMediaKind = 'background'): {
   start: number
   duration: number
   tracks: string[][]
 } {
   if (!range) return { start: session.startSeconds, duration: session.durationSeconds, tracks: session.tracks }
   if (!mediaRange(range.startSeconds, range.endSeconds, session.durationSeconds)) throw new AppError('CLIP_RANGE_INVALID')
+  // 已保存的剪辑可能从分片中间开始，也可能没有固定分片长度。保留它的输入分片以正确寻找关键帧。
+  if (kind === 'clip') return {
+    start: session.startSeconds + range.startSeconds,
+    duration: range.endSeconds - range.startSeconds,
+    tracks: session.tracks
+  }
   return selectClipWindow(session, range.startSeconds, range.endSeconds)
 }
 

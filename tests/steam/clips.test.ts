@@ -55,6 +55,21 @@ describe('Steam 剪辑目录', () => {
     expect(selectClipTracks(await readClipSession(clips[0]))).toMatchObject({ start: 1690.517, duration: 62.5 })
   })
 
+  it('在已保存剪辑的时间零点上二次裁剪，无需固定分片长度', async () => {
+    await makeSession('clip_438100_20261130_093000', 'bg_438100_20261130_092900', [
+      'init-stream0.m4s', 'chunk-stream0-00005.m4s', 'chunk-stream0-00006.m4s',
+      'init-stream1.m4s', 'chunk-stream1-00005.m4s'
+    ])
+    const { clips } = await scan()
+    const session = await readClipSession(clips[0])
+    expect(session.segmentSeconds).toBeNull()
+    expect(selectClipTracks(session, { startSeconds: 1.25, endSeconds: 3.5 }, 'clip')).toEqual({
+      start: 1691.767, duration: 2.25, tracks: session.tracks
+    })
+    expect(() => selectClipTracks(session, { startSeconds: 62, endSeconds: 63 }, 'clip'))
+      .toThrow(expect.objectContaining({ code: 'CLIP_RANGE_INVALID' }))
+  })
+
   it('独立标记不连续的片段和多会话剪辑，忽略非法日期', async () => {
     await makeSession('clip_1_20261130_090000', 'fg_1_20261130_085900', [
       'init-stream0.m4s', 'chunk-stream0-00001.m4s', 'chunk-stream0-00003.m4s'

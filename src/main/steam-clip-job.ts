@@ -183,10 +183,7 @@ async function prepareCache(root: string): Promise<void> {
 
 function readRange(payload: unknown, clip: SteamClip): SteamMediaRange | undefined {
   const range = (payload as { range?: Partial<SteamMediaRange> | null })?.range
-  if (clip.folder.kind === 'clip') {
-    if (range !== undefined) throw new AppError('CLIP_RANGE_INVALID')
-    return
-  }
+  if (range === undefined && clip.folder.kind === 'clip') return
   const selected = mediaRange(range?.startSeconds, range?.endSeconds, clip.durationSeconds ?? 0)
   if (!selected) throw new AppError('CLIP_RANGE_INVALID')
   return selected

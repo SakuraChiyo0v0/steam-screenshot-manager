@@ -132,7 +132,7 @@ export async function createClipMp4(
 ): Promise<{ folder: string; file: string }> {
   const session = await readClipSession(clip).catch(() => { throw new AppError('CLIP_UNAVAILABLE') })
   await verifyMediaTools(tools, signal)
-  return createMp4(session, selectClipTracks(session, range), cacheRoot, signal, tools, compatiblePreview ? 'preview' : 'export')
+  return createMp4(session, selectClipTracks(session, range, clip.folder.kind), cacheRoot, signal, tools, compatiblePreview ? 'preview' : 'export')
 }
 
 export async function createCompatibleClipFragment(
