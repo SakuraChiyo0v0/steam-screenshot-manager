@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import {
+  BasketIcon,
   ArrowLeftIcon,
   CaretLeftIcon,
   CaretRightIcon,
   InfoIcon,
   DownloadSimpleIcon,
+  FolderOpenIcon,
   CopyIcon,
   ArrowsOutSimpleIcon,
   WarningCircleIcon,
@@ -30,6 +32,15 @@ import type { ViewerItem } from './view-model'
  */
 /** 缩略图带只渲染当前项附近这么多张：几千张时逐个渲染会占用大量 DOM 与图片内存。 */
 const FILMSTRIP_WINDOW = 30
+const EXPORT_DIR_KEY = 'viewer.lastExportDir'
+
+function readExportDir() {
+  try {
+    return localStorage.getItem(EXPORT_DIR_KEY) || ''
+  } catch {
+    return ''
+  }
+}
 
 export function Viewer({
   items,
@@ -39,6 +50,8 @@ export function Viewer({
   loadingMore,
   loadMoreError,
   onLoadMore,
+  basket,
+  onToggleBasket,
   onLocalCopy,
   onClose
 }: {
@@ -49,6 +62,8 @@ export function Viewer({
   loadingMore: boolean
   loadMoreError: string | null
   onLoadMore: () => Promise<void>
+  basket?: ReadonlyMap<string, ViewerItem>
+  onToggleBasket?: (photo: ViewerItem) => void
   onLocalCopy: (assetId: string) => void
   onClose: () => void
 }) {
@@ -62,12 +77,15 @@ export function Viewer({
   const [notice, setNotice] = useState('')
   const [loadedOriginal, setLoadedOriginal] = useState<string | null>(null)
   const [copying, setCopying] = useState(false)
+  const [lastDir, setLastDir] = useState(readExportDir)
+  const [exportResult, setExportResult] = useState<{ id: string; file?: string; text: string } | null>(null)
   const [exporting, setExporting] = useState(false)
   const [failed, setFailed] = useState<ReadonlySet<string>>(new Set())
   const [attempts, setAttempts] = useState<Record<string, number>>({})
   const activeThumb = useRef<HTMLButtonElement>(null)
   const shot = items[index]!
 
+  const inBasket = basket?.has(shot.id) ?? false
   const originalKey = IMAGE_FAILURE_KEYS.original(shot.id)
   const originalFailed = failed.has(originalKey)
   const unavailable = isAssetUnavailable(shot.available || shot.backedUp, originalFailed)
@@ -91,6 +109,7 @@ export function Viewer({
       return
     }
     pendingNext.current = null
+    setExportResult(null)
     setActiveId(items[next]!.id)
     setActualSize(false)
     setNotice('')
@@ -126,34 +145,46 @@ export function Viewer({
     setFailed((current) => withFailedImage(current, key))
   }
 
-  /** 真实导出：选择目录后导出这一张，导出后会校验写入文件的指纹。 */
-  const exportCurrent = async () => {
+  const exportDisabled = exporting || (!shot.available && loadedOriginal !== shot.id) || (unavailable && !shot.archived)
+  const exportCurrent = async (choose = false) => {
     setExporting(true)
+    setExportResult(null)
     setNotice('')
+    const report = (text: string, file?: string) => setExportResult({ id: shot.id, text, file })
     try {
-      const dir = await call((api) => api.pickExportDir())
-      if (!dir.targetDir) {
-        setNotice('已取消选择导出目录。')
-        return
-      }
+      const targetDir = !choose && lastDir ? lastDir : (await call((api) => api.pickExportDir())).targetDir
+      if (!targetDir) return
       const summary = await call((api) =>
-        api.startExport({ targetDir: dir.targetDir!, layout: 'game-year', assetIds: [shot.id] })
+        api.startExport({ targetDir, layout: 'game-year', assetIds: [shot.id] })
       )
-      if (summary.written > 0) {
-        setNotice(`已导出 1 张到 ${summary.targetDir}`)
-      } else if (summary.skipped > 0) {
-        setNotice('目标目录已有相同文件，未重复写入。')
+      if (summary.written || summary.skipped) {
+        setLastDir(summary.targetDir)
+        try {
+          localStorage.setItem(EXPORT_DIR_KEY, summary.targetDir)
+        } catch {
+          // 存储不可用时仍可在本次查看中复用目录。
+        }
+        report(summary.written ? '已导出原图' : '已有相同文件，已跳过', summary.singleFile)
       } else {
-        setNotice(summary.failed > 0 ? '导出失败，详见同步中心的任务说明。' : '没有可导出的内容。')
+        report(summary.cancelled ? '已取消导出。' : summary.failed ? '导出失败，请检查原图或另选目录。' : '没有可导出的内容。')
       }
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : String(error))
+      report(error instanceof Error ? error.message : String(error))
     } finally {
       setExporting(false)
     }
   }
 
+  const reveal = async (file: string) => {
+    try {
+      await call((api) => api.revealExport(file))
+    } catch (error) {
+      setExportResult({ id: shot.id, text: error instanceof Error ? error.message : String(error) })
+    }
+  }
+
   const copyCurrent = async () => {
+    setExportResult(null)
     setCopying(true)
     setNotice('')
     try {
@@ -215,14 +246,34 @@ export function Viewer({
             >
               <InfoIcon size={22} />
             </button>
+            {onToggleBasket && (
+              <button aria-label={inBasket ? '移出选片篮' : '加入选片篮'} aria-pressed={inBasket}
+                title={inBasket ? '移出选片篮' : shot.available ? '加入选片篮' : '原图下载到本机后可选片'}
+                className={inBasket ? 'selected' : ''} disabled={!inBasket && !shot.available}
+                onClick={() => onToggleBasket(shot)}>
+                <BasketIcon size={18} weight={inBasket ? 'fill' : 'regular'} />
+                <span>{inBasket ? '已加入' : '加入选片篮'}</span>
+              </button>
+            )}
             <button aria-label="复制图片" disabled={copying || unavailable} onClick={() => void copyCurrent()}>
               <CopyIcon size={18} />
               <span>{copying ? '复制中…' : '复制图片'}</span>
             </button>
-            <button aria-label="导出原图" disabled={exporting || (!shot.available && loadedOriginal !== shot.id) || (unavailable && !shot.archived)} onClick={() => void exportCurrent()}>
+            <button
+              aria-label={lastDir ? `导出到上次目录 ${lastDir}` : '导出原图'}
+              title={lastDir ? `导出到 ${lastDir}` : '选择导出目录'}
+              disabled={exportDisabled}
+              onClick={() => void exportCurrent()}
+            >
               <DownloadSimpleIcon size={18} />
-              <span>{exporting ? '导出中…' : '导出'}</span>
+              <span>{exporting ? '导出中…' : lastDir ? '导出到上次目录' : '导出'}</span>
             </button>
+            {lastDir && (
+              <button aria-label="另选目录导出" title="另选目录导出" disabled={exportDisabled} onClick={() => void exportCurrent(true)}>
+                <FolderOpenIcon size={18} />
+                <span>另选目录</span>
+              </button>
+            )}
           </div>
         </header>
         <div className={`viewer-body ${details ? 'with-details' : ''}`}>
@@ -310,6 +361,12 @@ export function Viewer({
         </div>
         <footer className="filmstrip-footer">
           <div className="filmstrip-caption">
+            {exportResult?.id === shot.id && (
+              <div className="export-result" role="status">
+                <span title={exportResult.file}>{exportResult.text}{exportResult.file && ` · ${exportResult.file}`}</span>
+                {exportResult.file && <button onClick={() => void reveal(exportResult.file!)}>定位文件</button>}
+              </div>
+            )}
             {notice && <span role="status">{notice}</span>}
             {loadingMore && <span role="status">正在加载更多图片…</span>}
             {loadMoreError && <button onClick={() => void onLoadMore()}>重试加载</button>}

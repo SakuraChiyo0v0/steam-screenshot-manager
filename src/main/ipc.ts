@@ -6,9 +6,10 @@
  * 图库查询的结果不含任何文件系统路径，图片一律走 `ssm-asset` 协议。
  */
 
+import { stat } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import { validateImageFolder } from '@core/library/scan-image-folder'
-import { app, BrowserWindow, dialog, ipcMain, net } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, net, shell } from 'electron'
 import { AppError, ok, toErr } from '@shared/errors'
 import { IPC_CHANNELS, IPC_EVENTS } from '@shared/ipc'
 import type { ManagedGameCatalogDto } from '@shared/managed-games'
@@ -664,9 +665,24 @@ export function registerIpcHandlers(): void {
     }
   })
 
+  // 仅能定位本进程最近一次成功导出的单个文件，不能从渲染进程传任意路径给系统。
+  let lastExportFile: string | undefined
+  handle(IPC_CHANNELS.exportReveal, async (file) => {
+    if (!lastExportFile || file !== lastExportFile || !(await stat(file).catch(() => null))?.isFile()) {
+      throw new AppError('SRC_NOT_FOUND', '找不到刚导出的文件，请检查目标目录。')
+    }
+    shell.showItemInFolder(file)
+    return null
+  })
+
   handle(IPC_CHANNELS.exportStart, async (payload): Promise<ExportSummaryDto> => {
     const parsed = parseExportStart(payload)
-    return runExport(parsed)
+    if (!(await stat(parsed.targetDir).catch(() => null))?.isDirectory()) {
+      throw new AppError('LIB_PATH_INVALID', '导出目录不可用，请重新选择目录。')
+    }
+    const summary = await runExport(parsed)
+    if (summary.singleFile) lastExportFile = summary.singleFile
+    return summary
   })
 
   handle(IPC_CHANNELS.exportCancel, (): ExportStatusDto => cancelExport())

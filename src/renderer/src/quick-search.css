@@ -1,0 +1,16 @@
+.sidebar { overflow-y: auto; }
+.sidebar .brand { margin-bottom: 14px; }
+.sidebar .quick-trigger { margin-bottom: 14px; color: var(--muted); background: var(--surface); }
+.quick-dialog { width: min(520px, 90vw); }
+.quick-body { padding: 14px; }
+.quick-body input { width: 100%; padding: 12px; }
+.quick-list { max-height: min(45vh, 340px); overflow-y: auto; margin: 10px 0; }
+.quick-list [role=option] {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 10px 12px; border-radius: var(--radius-md); cursor: pointer;
+}
+.quick-list [role=option]:hover { background: var(--hover); }
+.quick-list [aria-selected=true] { background: var(--accent-soft); color: var(--accent); }
+.quick-list span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.quick-list small, .quick-body footer { flex: none; color: var(--muted); font-size: var(--text-sm); }
+.quick-body footer { padding: 4px 10px; }

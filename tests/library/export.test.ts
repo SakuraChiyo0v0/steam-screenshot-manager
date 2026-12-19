@@ -159,6 +159,7 @@ describe('导出执行', () => {
     expect(result.written).toBe(1)
     expect(result.failed).toBe(0)
     const exported = join(targetDir, 'VRChat', '2026', 'a.jpg')
+    expect(result.singleFile).toBe(exported)
     expect(existsSync(exported)).toBe(true)
     expect(sha256Of(readFileSync(exported, 'utf8'))).toBe(file.sha256)
   })
@@ -170,6 +171,7 @@ describe('导出执行', () => {
     await exportAssets(db, { targetDir, layout: 'flat' })
     const second = await exportAssets(db, { targetDir, layout: 'flat' })
 
+    expect(second.singleFile).toBe(join(targetDir, 'a.jpg'))
     expect(second.skipped).toBe(1)
     expect(second.written).toBe(0)
     expect(countFilesRecursively(targetDir)).toBe(1)
@@ -184,6 +186,7 @@ describe('导出执行', () => {
 
     const result = await exportAssets(db, { targetDir, layout: 'flat' })
 
+    expect(readFileSync(result.singleFile!, 'utf8')).toBe('first-content')
     expect(result.conflictsRenamed).toBe(1)
     expect(result.written).toBe(1)
     expect(readFileSync(target, 'utf8')).toBe('existing-different')

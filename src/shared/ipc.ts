@@ -100,6 +100,7 @@ export const IPC_CHANNELS = {
   libraryCopyState: 'library:copyState',
   /** 从图库目录（originals/ + metadata/）重建索引 */
   libraryImportIndex: 'library:importIndex',
+  exportReveal: 'export:reveal',
   exportPickDir: 'export:pickDir',
   exportStart: 'export:start',
   exportCancel: 'export:cancel',
@@ -190,6 +191,7 @@ export const EXPOSED_METHODS = [
   'reconcileLibrary',
   'importLibraryIndex',
   'getLibraryCopyState',
+  'revealExport',
   'pickExportDir',
   'startExport',
   'cancelExport',
@@ -287,6 +289,7 @@ export const METHOD_TO_CHANNEL: Readonly<Record<ExposedMethod, IpcChannel>> = {
   reconcileLibrary: IPC_CHANNELS.archiveReconcile,
   importLibraryIndex: IPC_CHANNELS.libraryImportIndex,
   getLibraryCopyState: IPC_CHANNELS.libraryCopyState,
+  revealExport: IPC_CHANNELS.exportReveal,
   pickExportDir: IPC_CHANNELS.exportPickDir,
   startExport: IPC_CHANNELS.exportStart,
   cancelExport: IPC_CHANNELS.exportCancel,
@@ -471,6 +474,7 @@ export interface RendererApi {
   /** 从图库目录里的说明文件重建索引（换机器、图库放在网络盘时用） */
   importLibraryIndex(payload?: ImportLibraryPayload): Promise<IpcResult<ImportLibrarySummaryDto>>
 
+  revealExport(file: string): Promise<IpcResult<null>>
   pickExportDir(): Promise<IpcResult<ExportDirStateDto>>
   startExport(payload: ExportStartPayload): Promise<IpcResult<ExportSummaryDto>>
   cancelExport(): Promise<IpcResult<ExportStatusDto>>

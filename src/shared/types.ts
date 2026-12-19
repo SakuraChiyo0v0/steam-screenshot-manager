@@ -289,6 +289,7 @@ export interface ExportStatusDto {
 }
 
 export interface ExportSummaryDto {
+  readonly singleFile?: string
   readonly total: number
   readonly written: number
   readonly skipped: number

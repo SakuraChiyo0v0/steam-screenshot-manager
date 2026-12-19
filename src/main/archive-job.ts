@@ -341,6 +341,7 @@ export async function runExport(input: {
       written: result.written,
       skipped: result.skipped,
       failed: result.failed,
+      singleFile: result.singleFile,
       conflictsRenamed: result.conflictsRenamed,
       cancelled: result.cancelled,
       durationMs: result.durationMs,

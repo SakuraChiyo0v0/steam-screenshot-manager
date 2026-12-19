@@ -51,6 +51,7 @@ export interface ExportResult {
   readonly skipped: number
   readonly failed: number
   readonly cancelled: boolean
+  readonly singleFile?: string
   readonly conflictsRenamed: number
   readonly failures: readonly ExportFailure[]
   readonly durationMs: number
@@ -278,6 +279,7 @@ export async function exportAssets(
   const targetDir = resolve(options.targetDir)
   const items = planExport(db, options)
   const failures: ExportFailure[] = []
+  let singleFile: string | undefined
   let written = 0
   let skipped = 0
   let conflictsRenamed = 0
@@ -322,6 +324,7 @@ export async function exportAssets(
       if (await pathExists(targetPath)) {
         const existingHash = await hashFile(targetPath)
         if (existingHash === item.sha256) {
+          if (items.length === 1) singleFile = targetPath
           skipped += 1
           continue
         }
@@ -349,6 +352,7 @@ export async function exportAssets(
         }
         throw error
       }
+      if (items.length === 1) singleFile = targetPath
       written += 1
     } catch (error) {
       failures.push({
@@ -374,6 +378,7 @@ export async function exportAssets(
     written,
     skipped,
     failed: failures.length,
+    singleFile,
     cancelled: false,
     conflictsRenamed,
     failures,

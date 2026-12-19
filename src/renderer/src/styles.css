@@ -873,9 +873,15 @@ dialog::backdrop {
   min-height: 80px;
 }
 .viewer-heading {
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 6px;
+}
+.viewer-heading strong, .viewer-heading span, .export-result span {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
 }
 .viewer-heading strong {
   font-size: var(--text-lg);
@@ -886,6 +892,7 @@ dialog::backdrop {
   color: var(--muted);
 }
 .viewer-tools {
+  flex-shrink: 0;
   display: flex;
   gap: 12px;
   margin-left: auto;
@@ -990,7 +997,20 @@ dialog::backdrop {
   padding: 17px 32px 24px;
   background: var(--bg);
 }
+.export-result {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.export-result button {
+  flex-shrink: 0;
+  padding: 2px 8px;
+  min-height: 24px;
+  font-size: inherit;
+}
 .filmstrip-caption {
+  gap: 14px;
   display: flex;
   align-items: center;
   justify-content: space-between;

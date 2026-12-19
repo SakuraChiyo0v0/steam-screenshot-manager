@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from 'react'
 import { ArrowClockwiseIcon, CheckCircleIcon, CloudArrowUpIcon, GameControllerIcon, WarningCircleIcon } from '@phosphor-icons/react'
 import { describeError } from '@shared/messages'
-import type { RemoteTargetDto, SyncStepDto, SyncSummaryDto } from '@shared/types'
+import type { RemoteTargetDto, SyncAllResultDto, SyncSummaryDto } from '@shared/types'
 import { call, getApi } from './api'
+import { describeSyncResult } from './syncResult'
 import { RemoteToLibrary } from './RemoteToLibrary'
 import { JobCenter } from './JobCenter'
 import { SettingsCard, SettingsGroup } from './SettingsUI'
@@ -24,7 +25,7 @@ export function SyncCenter() {
   const [syncRunning, setSyncRunning] = useState(false)
   const [stopping, setStopping] = useState(false)
   const [note, setNote] = useState('')
-  const [steps, setSteps] = useState<readonly SyncStepDto[]>([])
+  const [last, setLast] = useState<SyncAllResultDto | null>(null)
   const [error, setError] = useState('')
 
   const refresh = useCallback(async () => {
@@ -57,15 +58,9 @@ export function SyncCenter() {
         setRunning(busy)
         setSyncRunning(state.running)
         if (!state.running) setStopping(false)
-        if (!state.running && state.last) {
-          const result = state.last
-          setSteps(result.steps)
-          setNote(`${result.cancelled ? '同步已停止 · ' : ''}推出去 ${result.backedUp} 张 · 取回来 ${result.pulled} 张 · ${
-            result.writtenBack < 0 ? '写回 Steam：跳过' : `写回 Steam ${result.writtenBack} 张`
-          }`)
-        }
+        setLast(state.running ? null : state.last)
+        if (!state.running) setNote('')
         if (state.error) {
-          setNote('')
           setError(state.error)
         }
         if (wasRunning && !busy) void refresh().catch(() => {})
@@ -82,7 +77,7 @@ export function SyncCenter() {
   const startSync = async () => {
     setError('')
     setNote('')
-    setSteps([])
+    setLast(null)
     try {
       // 后端立即返回，真正的活交给后台；界面靠任务状态自动更新
       const ack = await call((api) => api.syncAll())
@@ -98,7 +93,7 @@ export function SyncCenter() {
     }
   }
 
-
+  const result = last && describeSyncResult(last)
   const total = summary?.indexedCount ?? 0
   const addressCount = targets.length
 
@@ -115,7 +110,7 @@ export function SyncCenter() {
           description={
             addressCount === 0
               ? '还没有备份地址：先去设置里加一个（本机盘、NAS 共享或 WebDAV 都行）'
-              : `会推到 ${addressCount} 个备份地址，同时把备份里有、本机没有的取回来。只做并集：哪边都不会因为另一边少了而删除`
+              : `将新截图备份到 ${addressCount} 个地址，取回本机缺少的截图。两边已有的截图都会保留。`
           }
         >
           {syncRunning ? (
@@ -129,18 +124,18 @@ export function SyncCenter() {
           ) : (
             <button className="primary" disabled={running || addressCount === 0} onClick={() => void startSync()}>
               {!running && <ArrowClockwiseIcon size={16} />}
-              {running ? '任务进行中…' : '一键同步（双向）'}
+              {running ? '任务进行中…' : result?.retry ? '重新同步（双向）' : '一键同步（双向）'}
             </button>
           )}
         </SettingsCard>
-        {note ? (
-          <p className="set-meta set-ok" role="status">
-            {note}
+        {note || result ? (
+          <p className={result?.retry || last?.cancelled || error ? 'set-meta' : 'set-meta set-ok'} role="status">
+            {result?.summary ?? note}
           </p>
         ) : null}
-        {steps.length > 0 && (
+        {result && result.steps.length > 0 && (
           <ul className="sync-steps">
-            {steps.map((step) => (
+            {result.steps.map((step) => (
               <li key={step.step} className={step.ok ? 'ok' : 'warn'}>
                 {step.ok ? <CheckCircleIcon size={15} weight="fill" /> : <WarningCircleIcon size={15} />}
                 <span>

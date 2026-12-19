@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
+  BasketIcon,
   ImagesIcon,
   HouseIcon,
   PlayIcon,
@@ -73,6 +74,9 @@ import {
   toViewerItem,
   type ViewerItem
 } from './view-model'
+import { QuickSearch } from './QuickSearch'
+import { PhotoBasket } from './PhotoBasket'
+import { addPhotos, removePhoto, exportPhotos, type Basket } from './photoSelection'
 import { Viewer } from './Viewer'
 import { GalleryCompare } from './GalleryCompare'
 import { Modal } from './Modal'
@@ -216,6 +220,9 @@ export function App() {
   const [dateTo, setDateTo] = useState('')
   const [selecting, setSelecting] = useState(false)
   const [selection, setSelection] = useState<ReadonlySet<string>>(new Set())
+  const [basketOpen, setBasketOpen] = useState(false)
+  const [basket, setBasket] = useState<Basket>(new Map())
+  const [basketResult, setBasketResult] = useState('')
   const selectionAnchor = useRef<string | null>(null)
   const [comparedShots, setComparedShots] = useState<readonly [ViewerItem, ViewerItem] | null>(null)
   const [exportingSelection, setExportingSelection] = useState(false)
@@ -1038,15 +1045,32 @@ export function App() {
     setInstalledFilter('all')
   }
 
-  const exportSelection = async () => {
+  const updateBasket = (next: Basket) => {
+    setBasket(next)
+    setBasketResult('')
+  }
+
+  const addSelection = () => {
+    const next = addPhotos(basket, viewerItems.filter(item => selection.has(item.id)))
+    const count = next.size - basket.size
+    updateBasket(next)
+    setToast(count ? `已加入 ${count} 张，选片篮共 ${next.size} 张` : '已选的截图都在选片篮中')
+    setSelecting(false)
+    setSelection(new Set())
+    selectionAnchor.current = null
+  }
+
+  const exportSelection = async (fromBasket = false) => {
     setExportingSelection(true)
+    if (fromBasket) setBasketResult('')
     try {
-      const { targetDir } = await call((api) => api.pickExportDir())
-      if (!targetDir) return
-      const result = await call((api) => api.startExport({ targetDir, layout: 'game-year', assetIds: [...selection] }))
-      setToast(`已导出 ${result.written} 张 · 已存在 ${result.skipped} 张 · 失败 ${result.failed} 张${result.cancelled ? ' · 已停止' : ''}`)
-    } catch (error) {
-      setToast(errorMessage(error))
+      const message = await exportPhotos(
+        fromBasket ? [...basket.keys()] : [...selection],
+        () => call((api) => api.pickExportDir()),
+        (input) => call((api) => api.startExport(input))
+      )
+      if (fromBasket) setBasketResult(message)
+      else if (message) setToast(message)
     } finally {
       setExportingSelection(false)
     }
@@ -1130,6 +1154,22 @@ export function App() {
             <span>STEAM SCREENSHOTS</span>
           </div>
         </div>
+        <QuickSearch
+          account={accountFilter}
+          actions={[
+            ...nav.map(item => ({ title: item.title, keywords: item.id === 'sync' ? '备份 恢复 写回' : item.id, run: () => navigate(item.id) })),
+            { title: '选片篮', keywords: '批量导出', run: () => setBasketOpen(true) },
+            { title: '设置', run: () => navigate('settings') }
+          ]}
+          onGame={game => {
+            if (page === 'library' && gameId === game.gameKey) {
+              setGameMedia('screenshot')
+              return
+            }
+            navigate('library')
+            setSelectedGame(game)
+          }}
+        />
         <div className="sidebar-label">我的收藏</div>
         <nav aria-label="主导航">
           {nav.map((item) => (
@@ -1145,6 +1185,10 @@ export function App() {
               {item.id === 'all' && <small>{stats?.assets ?? 0}</small>}
             </button>
           ))}
+          <button className="nav-item basket-nav" title={`选片篮 · ${basket.size} 张`} onClick={() => setBasketOpen(true)}>
+            <BasketIcon size={21} weight={basket.size ? 'fill' : 'regular'} />
+            <span>选片篮</span><small>{basket.size}</small>
+          </button>
         </nav>
         <div className="sidebar-bottom">
           <button className="storage-card" onClick={() => navigate('settings')}>
@@ -1365,6 +1409,9 @@ export function App() {
                         const [first, second] = comparison
                         if (first && second) setComparedShots([first, second])
                       }}>对比两张</button>
+                    <button disabled={!selection.size || loadedGalleryQuery.current !== galleryQuery} onClick={addSelection}>
+                      <BasketIcon size={17} />加入选片篮
+                    </button>
                     <button className="primary" disabled={selection.size === 0 || exportingSelection || loadedGalleryQuery.current !== galleryQuery}
                       onClick={() => void exportSelection()}>
                       {exportingSelection ? '导出中…' : `导出 ${selection.size} 张`}
@@ -2090,6 +2137,9 @@ export function App() {
         />
       )}
 
+      {basketOpen && <PhotoBasket basket={basket} onChange={updateBasket} onClose={() => setBasketOpen(false)}
+        exporting={exportingSelection} onExport={() => void exportSelection(true)} result={basketResult} previewVersions={imageAttempts} />}
+
       {comparedShots && <GalleryCompare shots={comparedShots} onClose={() => setComparedShots(null)} />}
 
       {viewer !== null && viewerItems.some((item) => item.id === viewer) && (
@@ -2102,6 +2152,8 @@ export function App() {
           loadingMore={loadingMore}
           loadMoreError={loadMoreError}
           onLoadMore={loadMore}
+          basket={basket}
+          onToggleBasket={(photo) => updateBasket(basket.has(photo.id) ? removePhoto(basket, photo.id) : addPhotos(basket, [photo]))}
           onLocalCopy={refreshViewerAsset}
           onClose={() => setViewer(null)}
         />
